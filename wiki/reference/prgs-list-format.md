@@ -3,11 +3,11 @@
 <img src="../assets/logo-senv-applications-alt-transparent.png" alt="" height="90" align="right">
 
 `bin\prgs.list` is the catalog of programs that `dwl`, `inst_prg` and `div`
-know about. One line per program, five `~`-separated fields; the first line
+know about. One line per program, up to six `~`-separated fields; the first line
 of the file is the schema itself:
 
 ```text
-Name/alias1/alias2/...~version1/version2/...~folders_name~pattern~global
+Name/alias1/alias2/...~version1/version2/...~folders_name~pattern~global~mirror
 ```
 
 ## Fields
@@ -18,7 +18,8 @@ Name/alias1/alias2/...~version1/version2/...~folders_name~pattern~global
 | 2 | versions | allowed versions, or `#` for "any version or latest" |
 | 3 | folders_name | family folder under `%PRGS%`, always ending with `s` |
 | 4 | pattern | filename glob of the downloadable archive; `/` separates alternatives |
-| 5 | global | optional marker: part of the base tool set installed for everyone |
+| 5 | global | Use `global` for base tools, or `#` to leave this field empty when providing a mirror. |
+| 6 | mirror | Optional SourceForge mirror origin for Firefox Portable. If Softaro fails, `dwl` resolves the English installer from the PortableApps release feed and downloads it from this mirror. |
 
 Details:
 

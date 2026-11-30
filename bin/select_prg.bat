@@ -72,12 +72,13 @@ if not defined prg_line (
   %_fatal% "prg_name '%prg_name%' not found in available program list" 11
 )
 %_ok% "prg_name '%prg_name%' matches prg_line '%prg_line%'"
-for /f "tokens=1-5 delims=~" %%a in ('echo "%prg_line%"') do (
+for /f "tokens=1-6 delims=~" %%a in ("%prg_line%") do (
   set "prg_names=%%a"
   set "prg_versions=%%b"
   set "prg_folders=%%c"
   set "prg_patterns=%%d"
   set "prg_is_global=%%d"
+  set "prg_mirror=%%f"
 )
 if not defined prg_patterns (
   %_error% "Line should be Name/aliases~Major Versions or #~FolderName-with-s~pattern_*_file.ext[~global]"
@@ -171,7 +172,7 @@ if not defined prg_version (
 )
 :prg_version_inst_prg
 %_info% "prg_version='%prg_version%'"
-endlocal & set "prg_name=%prg_name%" & set "prg_id=%prg_id%" & set "prg_version=%prg_version%" & set "prg_pattern=%prg_patterns%" & set "prg_folders=%prg_folders%" & set "senv_dir=%senv_dir%" & set "prg_is_global=%prg_is_global%"
+endlocal & set "prg_name=%prg_name%" & set "prg_id=%prg_id%" & set "prg_version=%prg_version%" & set "prg_pattern=%prg_patterns%" & set "prg_folders=%prg_folders%" & set "senv_dir=%senv_dir%" & set "prg_is_global=%prg_is_global%" & set "prg_mirror=%prg_mirror%"
 if defined standalone_call (
   call %senv_dir%\batcolors\echos_macros.bat unset
   set "senv_dir="
@@ -182,6 +183,7 @@ if defined standalone_call (
   set "prg_name="
   set "prg_version="
   set "prg_is_global="
+  set "prg_mirror="
   set "setup_dir="
   set "batdir="
   set "ASCII27="

@@ -330,26 +330,10 @@ goto:eof
 
 :dwl_firefox
 if not "%version%"=="latest" ( %_fatal% "Firefox version '%version%' not supported: only latest" 1 )
-set "cmd=curl -IkLs -o NUL -w %%{url_effective} https://softaro.net/download-file/21759/?version=English 2^>^&1"
-%_task% "Must check latest Firefox version"
-for /f "tokens=* delims=" %%a in ('%cmd%^|grep Firefox') do ( set gu=%%a)
-if errorlevel 1 (
-    %_fatal% "Cannot get latest version from softaro.net for Firefox with cmd '%cmd%'" 1
-)
-set "gu=%gu:HTTP/1.1 403 Forbidden=%"
-if not "%gu:Japanese=%"=="%gu%" (
-  set "gu=%gu:Japanese=English%"
-)
-for /f "tokens=2 delims=:" %%a in ("%gu%") do set gu=https:%%a
-set "gu=%gu:exehttp=exe%"
-%_ok% "Latest Firefox version URL='%gu%'"
-for /f "tokens=1,2,3,4,5 delims=/" %%a in ("%gu%") do set version=%%e
-set "version=%version:HTTP=%"
-set "version=%version:*FirefoxPortable_=%"
-set "version=%version:_English.paf.exe=%"
-set "url=%gu%"
-set "file=FirefoxPortable_%version%_English.paf.exe"
-call :curl
+%_task% "Checking Softaro for the latest English Firefox Portable installer"
+for /f "delims=" %%f in ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%script_dir%\dwl_firefox.ps1" -SetupDir "%setup_dir%" -Mirror "%prg_mirror%"') do set "dwl_file=%%f"
+if not defined dwl_file ( %_fatal% "Unable to download the latest English Firefox Portable installer" 191 )
+%_ok% "Firefox Portable archive '%setup_dir%\%dwl_file%' is ready"
 goto:eof
 
 :dwl_chrome
