@@ -31,6 +31,9 @@ _timings_lock = threading.Lock()
 # test run, tuios.exe starts slower than that: Claude discards the state the
 # hook reports and prints a timeout under each prompt.
 HOOK_TIMEOUT = 30
+# The tab watcher must still run this many seconds after its start: one that
+# exits sooner (a missing module, an unreadable log) is reported, not recorded.
+WATCHER_STARTUP = 1.5
 
 
 @contextlib.contextmanager
@@ -132,6 +135,23 @@ def identity(pid: int):
 
 def alive(process):
     return bool(process) and identity(process["pid"]) == process
+
+
+def still_ours(process):
+    """Return whether a process this account started and recorded still runs.
+
+    Windows reuses PIDs. Once the recorded process ends, its PID can go to a
+    protected process or to another account's, which OpenProcess refuses: alive
+    then raises "Cannot inspect process". That process cannot be the recorded
+    one, which this account started, so it counts as gone. Before, the tab
+    watcher was not started again on such a PID, and a session picked from
+    another tab's rail or Inbox stayed shown in that tab; the host of a tab
+    closed by hand made tuitp, and tuitp stop, fail the same way.
+    """
+    try:
+        return alive(process)
+    except OSError:
+        return False
 
 
 def terminate_exact(process):
@@ -442,16 +462,28 @@ class Windows:
         return hashlib.sha256(b"".join((self.scripts / name).read_bytes() for name in files)).hexdigest()[:12]
 
     def ensure_watcher(self):
-        """Start the tab watcher of tuitp_watch.py, or start it again when its files changed."""
+        """Start the tab watcher of tuitp_watch.py, or start it again when its files changed.
+
+        A recorded PID that this account cannot inspect went to another
+        process: the watcher starts again (still_ours). A watcher that exits
+        within WATCHER_STARTUP seconds raises, so that tuitp says it does not
+        run instead of recording a dead process as the watcher.
+        """
         record_file = self.root / "watch.json"
         record = read_json(record_file) if record_file.is_file() else {}
         digest = self.watcher_digest()
-        running = alive(record.get("process"))
+        running = still_ours(record.get("process"))
         if running and record.get("digest") == digest:
             return False
         if running:
             terminate_exact(record["process"])
         process = self.start_helper("tuitp_watch.py", [str(self.tuios)], "watch.log")
+        deadline = time.monotonic() + WATCHER_STARTUP
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise OSError(f"tuitp_watch.py exited at once with code {process.returncode}: "
+                              f"see {self.root / 'watch.log'}")
+            time.sleep(.1)
         write_json(record_file, {"process": identity(process.pid), "digest": digest})
         return True
 
@@ -479,7 +511,7 @@ class Windows:
     def stop_watcher(self):
         record_file = self.root / "watch.json"
         record = read_json(record_file) if record_file.is_file() else {}
-        if not alive(record.get("process")):
+        if not still_ours(record.get("process")):
             return False
         terminate_exact(record["process"])  # Its tab selector reads its pipe and ends with it.
         return True
@@ -578,12 +610,19 @@ class Windows:
         return self.root / "hosts" / f"{token}.json"
 
     def tab_alive(self, record):
+        """Return whether the tab's host still runs.
+
+        A tab closed by hand leaves its host's record behind. Once Windows
+        gives that PID to a process this account cannot inspect, alive would
+        raise and stop tuitp, and tuitp stop, before any change: still_ours
+        reads it as a closed tab instead.
+        """
         if "legacy" in record:
-            return alive(record["legacy"]["process"])
+            return still_ours(record["legacy"]["process"])
         manifest = self.host_path(record)
         live_file = manifest.with_suffix(".live")
         if live_file.exists():
-            return alive(read_json(live_file)["process"])
+            return still_ours(read_json(live_file)["process"])
         # A previous launcher may have stopped between asking WT to open a
         # tab and its host registering. Do not issue a duplicate immediately.
         if record.get("launched", 0) > time.time() - 30:
@@ -594,7 +633,7 @@ class Windows:
         live_file = self.host_path(record).with_suffix(".live")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if live_file.exists() and alive(read_json(live_file)["process"]):
+            if live_file.exists() and still_ours(read_json(live_file)["process"]):
                 return True
             time.sleep(.25)
         return False
@@ -645,9 +684,9 @@ class Windows:
                 if error_file.exists():
                     raise RuntimeError(error_file.read_text(encoding="utf-8"))
                 info = read_json(manifest.with_suffix(".live"))
-                if not alive(info["process"]):
+                if not still_ours(info["process"]):
                     raise RuntimeError(f"Tab exited during startup: {record['spec']['title']}")
-                if (info.get("status") == "attached" and alive(info.get("child"))
+                if (info.get("status") == "attached" and still_ours(info.get("child"))
                         and info.get("attached", time.time()) < time.time() - 1):
                     pending.remove(record)
             if pending:

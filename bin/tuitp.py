@@ -138,7 +138,12 @@ def parallel_sessions(runtime, sessions, action, completed):
 
 
 def follow_tabs(runtime, wanted):
-    """Run the watcher that shows each session in its own tab while TUIOS tabs exist, and only then."""
+    """Run the watcher that shows each session in its own tab while TUIOS tabs exist, and only then.
+
+    A watcher that cannot start is said in full: without it, a session picked
+    from another tab's rail or Inbox stays shown in that tab, and two tabs
+    then mirror one session. Before, one short line said so among the others.
+    """
     try:
         if wanted and runtime.ensure_watcher():
             print("Started the tab watcher: a session picked in another tab's rail opens in its own tab.",
@@ -147,7 +152,12 @@ def follow_tabs(runtime, wanted):
             print("Stopped the tab watcher.", flush=True)
     except (OSError, ValueError) as error:
         # The tabs and sessions are in place: only the rail clicks stay in their tab.
-        print(f"tuitp: tab watcher: {error}", flush=True)
+        if wanted:
+            print(f"tuitp: WARNING: the tab watcher does not run: {error}. Until it runs, a session "
+                  "picked from another tab's rail or Inbox stays shown in that tab, which then mirrors "
+                  "that session's own tab. Run tuitp again to start it.", file=sys.stderr, flush=True)
+        else:
+            print(f"tuitp: tab watcher: {error}", flush=True)
 
 
 def codex_daemon_left(runtime, state, live, names):
@@ -339,7 +349,12 @@ def apply_layout(layout, state, live, runtime, save, dry=False, check_codex=True
 
 
 def stop_sessions(layout, state, live, runtime, save, names, dry=False):
-    """Close the tabs that show these sessions and delete them, then reconcile as a new tuitp run."""
+    """Close the tabs that show these sessions and delete them, then reconcile as a new tuitp run.
+
+    The sessions are deleted even when their tab was closed by hand, or when
+    an open tab does not close: that tab is reported after the deletions.
+    Before, a tab that did not close kept every named session running.
+    """
     unknown = [name for name in names if name not in layout.sessions and name not in live]
     if unknown:
         raise ValueError(f"No session {', '.join(unknown)} in the list or in TUIOS (the list declares "
@@ -365,8 +380,15 @@ def stop_sessions(layout, state, live, runtime, save, names, dry=False):
     if not dry:
         # Plan first: a layout that cannot be reconciled closes and deletes nothing.
         reconcile_plan(layout, state, live, runtime.tab_alive)
+        # A tab that does not close still lets its sessions go: they are
+        # deleted, then the tab is reported. A tab closed by hand is not
+        # in closing at all, and its session is deleted like the others.
+        unclosed = []
         for record in closing.values():
-            runtime.close_tab(record)
+            try:
+                runtime.close_tab(record)
+            except (OSError, RuntimeError) as error:
+                unclosed.append(str(error))
         if deleting:
             # As in stop_tuios, a saved session is deleted from a running daemon.
             runtime.ensure_daemon()
@@ -374,6 +396,9 @@ def stop_sessions(layout, state, live, runtime, save, names, dry=False):
             runtime.command("kill-session", name)
         save(state)
         stop_codex_daemon(runtime, daemon, dry)
+        if unclosed:
+            raise RuntimeError(f"Deleted {', '.join(deleting) or 'no session'}, but: {'; '.join(unclosed)}. "
+                               "Close that tab by hand, then run tuitp again.")
     apply_layout(layout, state, live, runtime, save, dry)
 
 
@@ -523,9 +548,21 @@ def reconcile(args):
             elif stop_all:
                 # Stop deletes every session, owned or not: check their Codex once, for all of them.
                 daemon = codex_daemon_left(runtime, state, live, list(live))
-                apply_layout(layout, state, live, runtime, save, dry=dry, check_codex=False)
+                # A tab closed by hand is no reason to keep a session: stop
+                # deletes every session TUIOS lists and stops the daemon, also
+                # when closing a tab that is still open fails. The failure is
+                # reported after, and tuitp stop then exits 1.
+                failure = None
+                try:
+                    apply_layout(layout, state, live, runtime, save, dry=dry, check_codex=False)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                    failure = error
+                    print(f"tuitp: {error}. Stop goes on: it deletes every session and stops the daemon.",
+                          file=sys.stderr, flush=True)
                 stop_tuios(runtime, state["sessions"], dry)
                 stop_codex_daemon(runtime, daemon, dry)
+                if failure:
+                    raise failure
             else:
                 apply_layout(layout, state, live, runtime, save, dry=dry, conversations=args.resume)
         return 0
