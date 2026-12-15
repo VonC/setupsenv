@@ -8,6 +8,10 @@ set "bc=%script_dir%\batcolors"
 call "%bc%\echos_macros.bat"
 %_info% "script_dir='%script_dir%', batdir='%batdir%'"
 set "senv_dir=%script_dir%"
+if exist "%senv_dir%\.git\hooks" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%senv_dir%\adm\repair_sensitive_hooks.ps1"
+    if errorlevel 1 ( %_warning% "Could not update legacy sensitive hooks. Check .git/hooks." )
+)
 if not exist "%senv_dir%\..\setup" (
     mkdir "%senv_dir%\..\setup"
     if errorlevel 1 (

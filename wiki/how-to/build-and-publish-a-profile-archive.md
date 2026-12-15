@@ -45,8 +45,12 @@ see [Create a team profile](create-a-team-profile.md).
      `custom\version`,
    - skips the build if the remote `version` already matches (force with
      `set senv_force_build=1`),
-   - packs the whole senv tree (custom included, builds/venvs/logs excluded)
-     into a 7-Zip SFX: `builds\senv_xyz-zip.exe`,
+   - builds fresh Git checkouts of the committed senv and custom revisions
+     and the recorded batcolors submodule in a temporary directory,
+   - adds the distribution Git settings and the selected profile and version,
+     then creates the 7-Zip archive at `builds\senv_xyz-zip.exe`. Local hooks,
+     logs and uncommitted changes stay on the build machine even when the
+     status check is disabled,
    - publishes the exe to the share resolved by `setupsdir_xyz.bat`, along
      with `version`, `setup.ini.bat`, `remote_setup.bat` and a generated
      bootstrap `s.bat` (from `adm\call_remote_setup.bat`). The generic

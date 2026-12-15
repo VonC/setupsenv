@@ -76,15 +76,12 @@ rem %_fatal% "stop for now" 1
 
 if exist "%builds_dir%\build.pre.bat" ( call "%builds_dir%\build.pre.bat" )
 
-cd %senv_dir%
-call gcuvc
-cd %custom_dir%
-call gcuu
+cd /d "%custom_dir%"
 
 set s="setupsdir_%profile%.bat"
 if exist "%custom_dir%\%s%" (
     call:build_for_profile
-    goto:eof
+    exit /b !errorlevel!
 )
 %_warning% "setupsdir script '%s%' does not exist"
 %_task% "Must look for any 'setupsdir_%profile%*.bat' script in '%custom_dir%'"
@@ -134,28 +131,11 @@ for /f "delims=" %%a in ('type "%remote_senv_dir%\version"') do (
 
 :build_and_publish
 cd "%builds_dir%"
-del "senv_%profile%-zip.exe"
-%_info% "zip '[%PRGS%\]senv' to '%builds_dir%\senv_%profile%-zip.exe'"
-copy "%senv_dir%\.git\config" "%builds_dir%\senv_git_config.bkp"
-copy "%builds_dir%\senv_git_config.fixed" "%senv_dir%\.git\config"
-copy "%custom_dir%\.git\config" "%builds_dir%\custom_git_config.bkp"
-copy "%custom_dir%\custom_git_config.fixed" "%custom_dir%\.git\config"
-copy "%custom_dir%\profile" "%builds_dir%\profile.bkp"
-echo %profile%>"%custom_dir%\profile"
-rem https://stackoverflow.com/questions/38297172/7-zip-command-line-incorrect-wildcard-type-marker
-rem builds\ ships its tracked files (.gitignore, .keep, senv_git_config.fixed)
-rem so extracted checkouts are born clean; only build artifacts are excluded
-%sz% a -sfx7z.sfx "%builds_dir%\senv_%profile%-zip.exe" "%PRGS%\senv" -x^^!*.fixed -x^^!\*.bkp -xr^^!venvs -x^^!senv\builds\*.exe -x^^!senv\builds\*.log -x^^!senv\builds\*.bkp -x^^!senv\builds\*.txt -x^^!senv\builds\*.tmp -xr^^!_old*\ -x^^!\*.zip.exe -xr^^!wild*.txt -xr^^!wild*.log
-rem C:\Users\vonc\prgs\senv\builds>%sz% e senv_home-zip.exe senv\.git\config -so
-if not "%ERRORLEVEL%"=="0" (
-    copy "%builds_dir%\profile.bkp" "%custom_dir%\profile"
-    copy "%builds_dir%\custom_git_config.bkp" "%custom_dir%\.git\config"
-    copy "%builds_dir%\senv_git_config.bkp" "%senv_dir%\.git\config"
-    %_fatal% "Unable 7z '%builds_dir%\senv' to '%CD%' 'senv_%profile%-zip.exe'" && exit /b 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%script_dir%\build_archive.ps1" -Profile "%profile%" -Archive "%builds_dir%\senv_%profile%-zip.exe" -SevenZip "%sz%"
+if errorlevel 1 (
+    %_error% "Unable to build senv_%profile%-zip.exe"
+    exit /b 1
 )
-copy "%builds_dir%\profile.bkp" "%custom_dir%\profile"
-copy "%builds_dir%\custom_git_config.bkp" "%custom_dir%\.git\config"
-copy "%builds_dir%\senv_git_config.bkp" "%senv_dir%\.git\config"
 cd "%custom_dir%"
 
 %_task% "Must update 'senv_%profile%-zip.exe' from '%builds_dir%' to '%setupsdir%'"
@@ -169,7 +149,7 @@ IF %ERRORLEVEL% LSS 8 (
     set OK=%ERRORLEVEL%
 )
 rem echo "OK='%OK%' '!OK!'"
-if not "%OK%"=="ok" ( %_error% "Unable to robocopy '%builds_dir%\senv_%profile%-zip.exe' to '%setupsdir%': errorlevel '%OK%'" && goto:eof)
+if not "%OK%"=="ok" ( %_error% "Unable to robocopy '%builds_dir%\senv_%profile%-zip.exe' to '%setupsdir%': errorlevel '%OK%'" && exit /b 1)
 %_ok% "senv_%profile%-zip.exe updated from '%builds_dir%' to '%setupsdir%'"
 
 copy /Y "%custom_dir%\version" "%remote_senv_dir%\version"
@@ -221,7 +201,7 @@ if errorlevel 1 (
     %_fatal% "Unable to copy 'call_remote_setups.bat' from '%script_dir%' to '%setupsdirsenv%' as 's.bat'" && exit /b 1)
 )
 if exist "%builds_dir%\build.post.bat" ( call "%builds_dir%\build.post.bat" )
-goto:eof
+exit /b 0
 
 :call_echos_stack
 if not defined ECHOS_STACK (
