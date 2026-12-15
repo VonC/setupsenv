@@ -134,7 +134,7 @@ def identity(pid: int):
 
 
 def alive(process):
-    return bool(process) and identity(process["pid"]) == process
+    return bool(process) and running(process["pid"]) == process
 
 
 def still_ours(process):

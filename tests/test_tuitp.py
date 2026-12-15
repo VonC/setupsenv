@@ -392,19 +392,23 @@ class ReconciliationTests(unittest.TestCase):
         self.pause("chatgpt")  # Ignored: resume restores conversations, not pauses.
         claude, solo = "11111111-2222-4333-8444-555555555555", "21111111-2222-4333-8444-555555555555"
         codex = "01a10000-0000-7000-8000-000000000001"
+        agy = "31111111-2222-4333-8444-555555555555"
         found = ([{"session": "one", "window": "Claude pdf", "resume": claude},
                   {"session": "cl", "window": "Claude", "resume": solo},
-                  {"session": "cx", "window": "Codex", "resume": codex}],
+                  {"session": "cx", "window": "Codex", "resume": codex},
+                  {"session": "ag", "window": "Antigravity app", "resume": agy}],
                  ["RESUME Claude pdf of session one: claude --resume ..."])
         out = io.StringIO()
         with patch("tuitp.conversation_plan", return_value=found) as plan, contextlib.redirect_stdout(out):
-            layout = self.layout("=== Projects\n+ FOLDER|one||pdf\n=== Pair\n+ FOLDER|cl|claude\n+ FOLDER|cx|codex")
+            layout = self.layout("=== Projects\n+ FOLDER|one||pdf\n=== Pair\n+ FOLDER|cl|claude\n"
+                                 "+ FOLDER|cx|codex\n+ FOLDER|ag|antigravity|app")
             tuitp.apply_layout(layout, self.state, {}, self.runtime, lambda state: None, conversations=True)
-        self.assertEqual([s.name for s in plan.call_args.args[1]], ["one", "cl", "cx"])
+        self.assertEqual([s.name for s in plan.call_args.args[1]], ["one", "cl", "cx", "ag"])
         self.assertTrue(self.startup("Claude pdf").endswith(f' claude project "" "{claude}"'))
         self.assertTrue(self.startup("Codex pdf").endswith(" codex"))  # No conversation found: a new one.
         self.assertTrue(self.startup("Claude").endswith(f' claude local-or-global "" "{solo}"'))
         self.assertTrue(self.startup("Codex").endswith(f' codex local-or-global "" "{codex}"'))
+        self.assertTrue(self.startup("Antigravity app").endswith(f' antigravity local-or-global "" "{agy}"'))
         self.assertFalse(self.events("queue-resume"))
         self.assertIn("RESUME Claude pdf of session one: claude --resume ...\n", out.getvalue())
         self.assertNotIn("resume-session", out.getvalue())
@@ -1464,16 +1468,21 @@ class WindowsTests(unittest.TestCase):
             profile, project = base / "user profile", base / "project (with spaces)"
             local_bin = profile / ".local" / "bin"
             local_bin.mkdir(parents=True)
+            local_app_data = base / "no state"
+            agy_bin = local_app_data / "agy" / "bin"
+            agy_bin.mkdir(parents=True)
             project.mkdir()
             (profile / "senv.bat").write_text('@echo off\nset "PATH=%SystemRoot%\\System32"\n'
                                               'set "SSL_CERT_FILE=C:\\bundle.pem"\nexit /b 0\n')
-            for role in ("claude", "codex"):
-                (local_bin / f"{role}.bat").write_text(
+            agents = {"claude": local_bin / "claude.bat", "codex": local_bin / "codex.bat",
+                      "antigravity": agy_bin / "agy.bat"}
+            for role, executable in agents.items():
+                executable.write_text(
                     f'@echo off\necho {role.upper()}-ARGS [%*] SSL [%SSL_CERT_FILE%]\nexit /b 0\n')
             helper = ROOT / "bin" / "tuitp.pane.bat"
             cmd = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
             with patch.dict(os.environ, {"USERPROFILE": str(profile), "PRGS": str(base),
-                                         "LOCALAPPDATA": str(base / "no state")}):
+                                         "LOCALAPPDATA": str(local_app_data)}):
                 conversation = "01a10000-0000-7000-8000-000000000001"
                 for role, activation, start, resume, expected in (
                         ("codex", "project", "$llm-shared:resume-session", None, '"$llm-shared:resume-session"'),
@@ -1481,9 +1490,11 @@ class WindowsTests(unittest.TestCase):
                          '"$llm-shared:review-resume as reviewer"'),
                         ("codex", "local-or-global", None, None, ""),
                         ("claude", "local-or-global", "/resume-session", None, '"/resume-session"'),
+                        ("antigravity", "local-or-global", None, None, ""),
                         # tuitp resume: the conversation, after an empty command.
                         ("codex", "project", "", conversation, f"resume {conversation}"),
                         ("claude", "local-or-global", "", conversation, f"--resume {conversation}"),
+                        ("antigravity", "local-or-global", "", conversation, f"--conversation {conversation}"),
                         ("codex", "project", "Go on", conversation, f'resume {conversation} "Go on"')):
                     with self.subTest(role=role, start=start, resume=resume):
                         command = f'"{cmd}" /d /v:off /c call "{helper}" "{project}" {role} {activation}'
@@ -1748,6 +1759,8 @@ class WindowsTests(unittest.TestCase):
         current = identity(os.getpid())
         self.assertTrue(alive(current))
         self.assertFalse(alive({**current, "created": current["created"] - 1}))
+        with patch("tuitp_windows.identity", side_effect=OSError(5, "Cannot inspect process 12804")):
+            self.assertFalse(alive({"pid": 12804, "created": 123}))
 
     def test_process_table_follows_a_real_child_to_its_parent(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])

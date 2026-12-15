@@ -113,6 +113,7 @@ set "start_with=%~4"
 set "conversation=%~5"
 if defined conversation if /I "%TUITP_ROLE%"=="claude" set agent=%agent% --resume %conversation%
 if defined conversation if /I "%TUITP_ROLE%"=="codex" set agent=%agent% resume %conversation%
+if defined conversation if /I "%TUITP_ROLE%"=="antigravity" set agent=%agent% --conversation %conversation%
 if defined start_with set agent=%agent% "%start_with%"
 :start_agent
 call :seconds started
