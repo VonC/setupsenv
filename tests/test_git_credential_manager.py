@@ -4,6 +4,7 @@ These read the shipped batch files as text: no process starts, each test stays
 far below a second. The behaviour of the system credential helper section was
 checked by running it against scratch configurations (GIT_CONFIG_SYSTEM).
 """
+import configparser
 import fnmatch
 import re
 import unittest
@@ -21,6 +22,15 @@ def shipped_bytes(relative: str) -> bytes:
 
 def shipped_text(relative: str) -> str:
     return shipped_bytes(relative).decode("ascii").replace("\r\n", "\n")
+
+
+class ProfileGitConfigTest(unittest.TestCase):
+    def test_origin_leaves_github_account_selection_to_the_user(self):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read_string(shipped_text("builds/senv_git_config.fixed"))
+        origin = config['remote "origin"']
+        self.assertEqual(origin["url"], "https://github.com/VonC/setupsenv")
+        self.assertNotIn("pushurl", origin)
 
 
 class InstPrgHookOrderTest(unittest.TestCase):
