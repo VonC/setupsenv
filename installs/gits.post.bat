@@ -304,13 +304,15 @@ if errorlevel 1 (
     %_fatal% "Unable to access HOMEBIN '%HOMEBIN%'" 111
 )
 %_info% "   [copy senv_dir\bin '%bin_dir%\*' in HOMEBIN '%HOMEBIN%']"
-rem Preserve machine-local tuitp declarations and captured legacy ownership.
+rem Preserve machine-local tuitp and startup files during Git updates.
 for %%F in ("%bin_dir%\*") do (
-    if /I not "%%~nxF"=="tuitp.list" if /I not "%%~nxF"=="tuitp.legacy.json" (
+    if /I not "%%~nxF"=="tuitp.list" if /I not "%%~nxF"=="tuitp.legacy.json" if /I not "%%~nxF"=="startup.bat" if /I not "%%~nxF"=="startup.local.bat" (
         copy /Y "%%F" "%HOMEBIN%" > NUL:
         if errorlevel 1 exit /b 231
     )
 )
+call "%installs_dir%\install_startup.bat" "%HOMEBIN%"
+if errorlevel 1 exit /b 231
 if not exist "%HOMEBIN%\tuitp.list" if exist "%bin_dir%\tuitp.list" (
     copy /Y "%bin_dir%\tuitp.list" "%HOMEBIN%\tuitp.list" > NUL:
     if errorlevel 1 exit /b 231

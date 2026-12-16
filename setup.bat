@@ -137,7 +137,7 @@ if exist "%HOME%\bin\tuitp.bat" if not exist "%HOME%\bin\tuitp-legacy\tuitp.bat"
 )
 rem The declarative layout and legacy ownership belong to this machine.
 for %%F in ("%script_dir%\bin\*") do (
-    if /I not "%%~nxF"=="tuitp.list" if /I not "%%~nxF"=="tuitp.legacy.json" if /I not "%%~nxF"=="startup.bat" (
+    if /I not "%%~nxF"=="tuitp.list" if /I not "%%~nxF"=="tuitp.legacy.json" if /I not "%%~nxF"=="startup.bat" if /I not "%%~nxF"=="startup.local.bat" (
         copy "%%F" "%HOME%\bin" 1>NUL:
         if errorlevel 1 (
             %_fatal% "Unable to copy '%%F' to '%HOME%\bin'" 231
@@ -145,11 +145,8 @@ for %%F in ("%script_dir%\bin\*") do (
         )
     )
 )
-rem A startup sequence belongs to its user. Seed the tray default on first install.
-if not exist "%HOME%\bin\startup.bat" if exist "%PROG%\git\message-harbor\mhtray.cmd" (
-    copy "%script_dir%\bin\startup.bat" "%HOME%\bin" 1>NUL:
-    if errorlevel 1 exit /b 231
-)
+call "%script_dir%\installs\install_startup.bat" "%HOME%\bin"
+if errorlevel 1 exit /b 231
 if not exist "%HOME%\bin\tuitp.list" if exist "%script_dir%\bin\tuitp.list" (
     copy "%script_dir%\bin\tuitp.list" "%HOME%\bin\tuitp.list" 1>NUL:
     if errorlevel 1 exit /b 231
