@@ -1,4 +1,4 @@
-"""Which conversation each agent pane that tuitp resume starts takes again. No TUIOS, Claude or Codex runs."""
+"""Which conversation each agent pane that tuitp resume starts takes again. No TUIOS, Claude, Codex or Antigravity runs."""
 from __future__ import annotations
 
 import json
@@ -108,6 +108,49 @@ class Profiles(unittest.TestCase):
             {"type": "input_text", "text": f"Thread {n} prompt\nwith a second line"}]}}
         path.write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n" + json.dumps(prompt) + "\n",
                         encoding="utf-8")
+        return path
+
+    def antigravity_database(self, *rows):
+        home = self.profile / ".gemini" / "antigravity-cli"
+        home.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(home / "conversation_summaries.db")
+        connection.execute(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', "
+            "preview TEXT NOT NULL DEFAULT '', step_count INTEGER NOT NULL DEFAULT 0, "
+            "last_modified_time TEXT NOT NULL, workspace_uris TEXT NOT NULL, "
+            "parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0)"
+        )
+        for item in rows:
+            folders = item.get("folders", [self.folder])
+            uris = json.dumps([Path(folder).as_uri() for folder in folders])
+            row = {
+                "conversation_id": uuid(item["n"]),
+                "title": item.get("title", f"Task {item['n']}"),
+                "preview": item.get("preview", f"Prompt {item['n']}"),
+                "step_count": item.get("steps", 10),
+                "last_modified_time": item.get("modified", time.strftime("%Y-%m-%d %H:%M:%S.1234567+00:00",
+                                                                          time.gmtime(item["active"]))),
+                "workspace_uris": item.get("uris", uris),
+                "parent_conversation_id": item.get("parent", ""),
+                "nesting_depth": item.get("depth", 0),
+            }
+            connection.execute(
+                f"INSERT INTO conversation_summaries ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                list(row.values()),
+            )
+        connection.commit()
+        connection.close()
+
+    def antigravity_file(self, n, active, steps=1):
+        path = self.profile / ".gemini" / "antigravity-cli" / "conversations" / f"{uuid(n)}.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER)")
+        for idx in range(steps):
+            connection.execute("INSERT INTO steps (idx, step_type) VALUES (?, 1)", (idx,))
+        connection.commit()
+        connection.close()
+        os.utime(path, (active, active))
         return path
 
 
@@ -236,6 +279,123 @@ class CodexTests(Profiles):
         self.assertEqual(deliveries, [])
         self.assertEqual(lines, [f"NOTE Codex of session one starts a new conversation: no Codex thread of the "
                                  f"last 30 days started in {self.folder} before its session was saved"])
+
+
+class AntigravityTests(Profiles):
+    def test_an_antigravity_pane_resumes_what_tuios_recorded_for_it(self):
+        self.antigravity_database(
+            {"n": 1, "active": PAST, "title": "Fix login bug"},
+            {"n": 2, "active": SAVED - 60, "title": "Newer unrelated"},
+        )
+        self.antigravity_file(1, PAST, steps=5)
+        self.tuios("one", {"custom_name": "Antigravity app", "agent_session_id": uuid(1),
+                           "agent_session_harness": "antigravity"}, {"custom_name": "CMD"})
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity|app")
+        self.assertEqual(deliveries, [{"session": "one", "window": "Antigravity app", "resume": uuid(1)}])
+        self.assertRegex(lines[0], rf"^RESUME Antigravity app of session one: agy --conversation {uuid(1)}, "
+                                   r"'Fix login bug', last active \d{4}-\d\d-\d\d \d\d:\d\d "
+                                   r"\(TUIOS recorded it in this pane\)$")
+
+    def test_a_recorded_antigravity_conversation_without_steps_starts_a_new_one(self):
+        self.antigravity_database(
+            {"n": 1, "active": PAST, "steps": 0, "title": "", "preview": "",
+             "modified": "0001-01-01 00:00:00+00:00"},
+            {"n": 2, "active": PAST, "title": "", "preview": "\x00Check invoices\nmore details"},
+        )
+        # Zero-step DB files exist on disk in real Antigravity too.
+        self.antigravity_file(1, PAST, steps=0)
+        self.antigravity_file(2, PAST)
+        self.tuios("one", {"custom_name": "Antigravity", "agent_session_id": uuid(1),
+                           "agent_session_harness": "antigravity"})
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity")
+        self.assertEqual(deliveries, [])
+        self.assertIn(f"NOTE Antigravity of session one starts a new conversation: the one TUIOS recorded there, "
+                      f"{uuid(1)}, has no readable transcript with steps; the newest Antigravity conversation "
+                      f"of its folder is {uuid(2)}, 'Check invoices', last active", lines[0])
+        self.assertTrue(lines[0].endswith(f": agy --conversation {uuid(2)} in that pane resumes it"))
+
+    def test_without_a_record_the_newest_top_level_conversation_of_the_folder_not_taken(self):
+        self.antigravity_database(
+            {"n": 1, "active": SAVED - 10, "depth": 1, "parent": uuid(4), "title": "Subagent"},
+            {"n": 2, "active": SAVED - 15, "steps": 0, "modified": "0001-01-01 00:00:00+00:00"},
+            {"n": 3, "active": SAVED + 600, "title": "After restart"},
+            {"n": 4, "active": SAVED - 30, "title": "Pane two chat"},
+            {"n": 5, "active": SAVED - 40, "folders": [self.other, self.folder],
+             "title": "", "preview": "\x00Multi workspace fix\nsecond line"},
+            {"n": 6, "active": SAVED - 20, "folders": [self.other], "title": "Other project"},
+        )
+        self.antigravity_file(1, SAVED - 10)
+        self.antigravity_file(2, SAVED - 15)
+        self.antigravity_file(3, SAVED + 600, steps=4)
+        self.antigravity_file(4, SAVED - 30)
+        self.antigravity_file(5, SAVED - 40, steps=12)
+        self.antigravity_file(6, SAVED - 20)
+        self.tuios("one", {"custom_name": "Antigravity"})
+        self.tuios("two", {"custom_name": "Antigravity", "agent_session_id": uuid(4),
+                           "agent_session_harness": "antigravity"})
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity\n=== B\n+ FOLDER|two|antigravity")
+        self.assertEqual([d["resume"] for d in deliveries], [uuid(5), uuid(4)])
+        self.assertIn(f"RESUME Antigravity of session one: agy --conversation {uuid(5)}, 'Multi workspace fix', "
+                      "last active", lines[0])
+        self.assertTrue(lines[0].endswith("(the newest Antigravity conversation of its folder)"))
+
+    def test_no_antigravity_conversation_and_per_conversation_db_fallback(self):
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity")
+        self.assertEqual(deliveries, [])
+        self.assertEqual(lines, [f"NOTE Antigravity of session one starts a new conversation: no Antigravity "
+                                 f"conversation started in {self.folder} before its session was saved"])
+        # Corrupt summaries DB still lets a recorded conversation with steps resume from conversations/<id>.db.
+        self.antigravity_file(7, PAST, steps=3)
+        (self.profile / ".gemini" / "antigravity-cli" / "conversation_summaries.db").write_bytes(b"not a database")
+        self.tuios("one", {"custom_name": "Antigravity", "agent_session_id": uuid(7),
+                           "agent_session_harness": "antigravity"})
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity")
+        self.assertEqual(deliveries, [{"session": "one", "window": "Antigravity", "resume": uuid(7)}])
+        self.assertRegex(lines[0], rf"^RESUME Antigravity of session one: agy --conversation {uuid(7)}, "
+                                   r"last active \d{4}-\d\d-\d\d \d\d:\d\d \(TUIOS recorded it in this pane\)$")
+
+    def test_a_renamed_antigravity_pane_and_percent_encoded_drive_uri(self):
+        drive_escaped = "file:///" + str(self.folder).replace("\\", "/").replace(":", "%3A").replace(" ", "%20")
+        self.antigravity_database({"n": 8, "active": PAST, "uris": json.dumps([drive_escaped]), "title": "Renamed pane"})
+        self.antigravity_file(8, PAST)
+        self.tuios("one", {"custom_name": "Antigravity old"})
+        deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity|new")
+        self.assertEqual(deliveries, [{"session": "one", "window": "Antigravity new", "resume": uuid(8)}])
+        self.assertIn(f"RESUME Antigravity new of session one: agy --conversation {uuid(8)}, 'Renamed pane'", lines[0])
+
+    def test_bad_summary_data_does_not_block_a_mixed_layout(self):
+        self.antigravity_database(
+            {"n": 1, "active": PAST, "uris": json.dumps(["file://[bad", self.folder.as_uri()])},
+            {"n": 2, "active": PAST + 60, "steps": "unknown"},
+        )
+        self.antigravity_file(1, PAST)
+        self.antigravity_file(2, PAST + 60)
+        self.claude(self.other, uuid(3), PAST)
+        self.codex_database(self.thread(4, PAST))
+        deliveries, _ = self.plan("=== A\n+ FOLDER|one|antigravity\n+ OTHER|two|claude\n+ FOLDER|three|codex")
+        self.assertEqual([d["resume"] for d in deliveries], [uuid(1), uuid(3), uuid(4)])
+
+    def test_newest_skips_missing_empty_and_corrupt_transcripts(self):
+        self.antigravity_database(*({"n": n, "active": PAST + n} for n in range(1, 5)))
+        good = self.antigravity_file(1, PAST)
+        self.antigravity_file(2, PAST, steps=0)
+        self.antigravity_file(3, PAST).write_bytes(b"not sqlite")
+        deliveries, _ = self.plan("=== A\n+ FOLDER|one|antigravity")
+        self.assertEqual([d["resume"] for d in deliveries], [uuid(1)])
+        self.assertFalse(good.with_name(f"{uuid(4)}.db").exists())
+
+    def test_stale_recorded_summary_only_suggests_another_conversation(self):
+        self.antigravity_database({"n": 1, "active": PAST}, {"n": 2, "active": PAST + 60})
+        self.antigravity_file(1, PAST)
+        self.tuios("one", {"custom_name": "Antigravity", "agent_session_id": uuid(2),
+                           "agent_session_harness": "antigravity"})
+        for case in ("missing", "empty"):
+            with self.subTest(case=case):
+                if case == "empty":
+                    self.antigravity_file(2, PAST, steps=0)
+                deliveries, lines = self.plan("=== A\n+ FOLDER|one|antigravity")
+                self.assertEqual(deliveries, [])
+                self.assertIn(f"agy --conversation {uuid(1)}", lines[0])
 
 
 if __name__ == "__main__":

@@ -178,17 +178,19 @@ requestor's pause, `review-resume as reviewer` to the other agent: Codex starts
 with its command, and a helper types Claude's (`TUITP_RESUME=0` turns it off).
 `resume` reconciles the list too, as after a Windows restart, but each agent
 pane it starts, in the sessions it creates or restores, resumes the
-conversation it ran last with `claude --resume <id>` or `codex resume <id>`,
-and gets no resume-session or review-resume command. A Claude pane resumes
-the conversation TUIOS recorded for it, else the newest one started in its
-folder; a Codex pane, among the threads started in its folder, the one whose
-last activity is the pane's, else the one its title names, else the newest.
-Only conversations started before TUIOS last saved the session count, and
-each one resumes in one pane. `dry resume` lists them.
+conversation it ran last with `claude --resume <id>`, `codex resume <id>` or
+`agy --conversation <id>`, and gets no resume-session or review-resume command.
+A Claude or Antigravity pane resumes the conversation TUIOS recorded for it
+or starts fresh if its transcript is unavailable. Without a recorded ID it
+resumes the newest usable conversation in its folder. A Codex pane looks for
+a thread in its folder that matches the pane's last activity, then its title.
+If neither matches, it takes the newest thread. Only conversations started
+before TUIOS last saved the session count, and each one resumes in one pane.
+`dry resume` lists them.
 Before it opens a tab or starts a pane, it runs `ensure_internet.bat` (`ei`),
 and stops without changing anything when Internet access is missing. A
-`claude` or `codex` session has its agent in workspace 1 and a CMD in
-workspace 2.
+`claude`, `codex` or `antigravity` session has its agent in workspace 1 and a
+CMD in workspace 2.
 An alternate list replaces the
 desired layout using the same per-user state. Removing a managed session
 from the list terminates its processes on the next applied run. With

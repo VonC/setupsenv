@@ -359,28 +359,38 @@ tuitp dry resume
 tuitp resume
 ```
 
-`tuitp dry resume` lists the conversation of each Claude and Codex pane, and
-changes nothing:
+`tuitp dry resume` lists the conversation of each Claude, Codex and Antigravity
+pane, and changes nothing:
 
 ```text
 RESUME Claude api of session api: claude --resume 0b1c4f2e-8d3a-4e5f-9a6b-7c8d9e0f1a2b, 'Fix the parser', last active 2026-10-29 10:53 (TUIOS recorded it in this pane)
 RESUME Codex api of session api: codex resume 019f2c3d-4e5f-7a6b-8c7d-9e0f1a2b3c4d, 'Review step 4', last active 2026-10-29 10:49 (its last activity is the pane's)
+RESUME Antigravity api of session agy: agy --conversation 847d17a5-196a-4bcb-b3c2-86d7eeca35bf, 'Fix the parser', last active 2026-10-29 10:51 (TUIOS recorded it in this pane)
 NOTE Claude web of session web starts a new conversation: the one TUIOS recorded there, 4a7e9c21-3b5d-4f60-8e12-6c9d0b7a5f34, has no transcript, so it never got a message; the newest Claude conversation of its folder is 7d2e8f15-9c4b-4a36-b5e7-1f0c3a6d8e92, 'Parse the dates', last active 2026-10-28 22:29: claude --resume 7d2e8f15-9c4b-4a36-b5e7-1f0c3a6d8e92 in that pane resumes it
 ```
 
 Each pane starts as usual, through senv, with the hooks and the startup
-retries, and with `claude --resume <id>` or `codex resume <id>`:
+retries, and with `claude --resume <id>`, `codex resume <id>`, or
+`agy --conversation <id>`:
 
 | Pane | Conversation it resumes |
 | --- | --- |
 | Claude | the one TUIOS recorded for that pane through its Claude Code hooks, `agent_session_id` in `%LOCALAPPDATA%\tuios\sessions\<session>.json`; without a record, the newest conversation started with `claude` in its folder |
 | Codex | among the Codex threads started from a terminal in its folder: the one whose last activity is the pane's, else the one the pane's title names, else the newest |
+| Antigravity | the one TUIOS recorded for that pane through its Antigravity hook (`tuios integration install antigravity`), `agent_session_id` in `%LOCALAPPDATA%\tuios\sessions\<session>.json`; without a record, the newest non-empty top-level conversation in `%USERPROFILE%\.gemini\antigravity-cli\conversation_summaries.db` whose workspaces include its folder |
 
 TUIOS records no Codex conversation: its Codex hooks would go to
 `%USERPROFILE%\.codex\hooks.json`, for every Codex. tuitp compares instead the
 pane's last Codex activity, which TUIOS saved, with the threads of Codex's
 `state_<n>.sqlite`. When it cannot read that file, it reads the rollouts of
 the last 30 days, newest first.
+
+For Antigravity, tuitp ignores malformed workspace URIs and checks that
+`conversations/<id>.db` contains at least one readable step. Without a recorded
+ID, it skips missing, empty or unreadable transcripts and tries the next
+conversation in the same folder. If TUIOS recorded an ID but the transcript
+is unavailable, the pane starts fresh. Its `NOTE` line suggests a conversation
+you can resume manually when one is available.
 
 tuitp reads all this before it starts the TUIOS daemon, which restores the
 sessions and rewrites their files. Only the conversations started before

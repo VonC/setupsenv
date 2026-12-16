@@ -2,19 +2,19 @@
 
 A Windows restart ends the TUIOS daemon and every program in its panes. TUIOS
 keeps each session in `%LOCALAPPDATA%\\tuios\\sessions\\<name>.json`, and the
-Claude Code hooks that tuitp gives its Claude panes record there the
-conversation each one runs (`agent_session_id`). tuitp reads that file before
-it starts the daemon, which restores the session and rewrites the file, then
-starts each agent pane through tuitp.pane.bat with `claude --resume <id>` or
-`codex resume <id>`.
+Claude Code and Antigravity hooks record there the conversation each pane
+runs (`agent_session_id`). tuitp reads that file before it starts the daemon,
+which restores the session and rewrites the file, then starts each agent pane
+through tuitp.pane.bat with `claude --resume <id>`, `codex resume <id>` or
+`agy --conversation <id>`.
 
 Codex panes record nothing: TUIOS's Codex hooks would go to the user's
 `~/.codex/hooks.json`, for every Codex. Among the Codex threads started from a
 terminal in its folder before TUIOS last saved its session, a Codex pane
 resumes the one whose last activity is the pane's, else the one its title
-names, else the newest. A Claude pane without a record resumes the newest
-conversation of its folder. Each conversation resumes in one pane only.
-tuitp only reads these files.
+names, else the newest. A Claude or Antigravity pane without a record resumes
+the newest conversation of its folder. Each conversation resumes in one pane
+only. tuitp only reads these files.
 """
 from __future__ import annotations
 
@@ -26,13 +26,15 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from tuitp_model import PANE_ROLES, pane_name
 from tuitp_windows import codex_home
 
 # The harness TUIOS records a pane's conversation for, by pane role.
-HARNESSES = {"Claude": "claude-code", "Codex": "codex"}
-# Both agents name a conversation with a UUID: anything else never reaches CMD.
+HARNESSES = {"Claude": "claude-code", "Codex": "codex", "Antigravity": "antigravity"}
+# All three agents name a conversation with a UUID: anything else never reaches CMD.
 CONVERSATION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 # Codex threads of a terminal: the TUI writes codex-tui, older ones codex_cli_rs.
 # codex exec, the VS Code extension and subagents have their own threads.
@@ -93,6 +95,34 @@ def same_folder(path, folder):
 
 def first_line(text):
     return text.strip().splitlines()[0][:80] if text and text.strip() else ""
+
+
+def uri_folder(uri):
+    """Turn a file URI from Antigravity's workspace list into a local path."""
+    if not isinstance(uri, str) or not uri:
+        return ""
+    if uri.lower().startswith("file:"):
+        try:
+            parsed = urlsplit(uri)
+            path = re.sub(r"^/([A-Za-z])%3[Aa]", r"/\1:", parsed.path)
+            raw = f"//{parsed.netloc}{path}" if parsed.netloc else path
+            result = url2pathname(raw) if raw else ""
+            return os.path.normpath(result) if result else ""
+        except (ValueError, OSError):
+            return ""  # One malformed URI must not hide the other workspaces or stop the layout.
+    return uri
+
+
+def iso_seconds(text):
+    """Parse an ISO timestamp (with 7-digit fractions or 0001 sentinels) to epoch seconds, or 0."""
+    if not text or not isinstance(text, str):
+        return 0.0
+    text = re.sub(r"\.(\d{6})\d+", r".\1", text.strip().replace("Z", "+00:00"))
+    try:
+        value = datetime.fromisoformat(text)
+        return 0.0 if value.year < 1970 else value.timestamp()
+    except (ValueError, OSError, OverflowError):
+        return 0.0
 
 
 def saved_session(name):
@@ -299,8 +329,97 @@ class Codex:
         return conversation
 
 
+class Antigravity:
+    """Antigravity CLI conversations, from conversation_summaries.db and its per-conversation databases."""
+
+    def __init__(self):
+        self.home = Path(os.environ["USERPROFILE"]) / ".gemini" / "antigravity-cli"
+        self.summaries = self.home / "conversation_summaries.db"
+        self.sessions = self.home / "conversations"
+        self._conversations = None
+        self._transcripts = {}
+
+    def all_conversations(self):
+        """Return non-empty top-level conversations keyed by id, newest activity first."""
+        if self._conversations is None:
+            self._conversations = {}
+            if not self.summaries.is_file():
+                return self._conversations
+            try:
+                connection = sqlite3.connect(self.summaries.as_uri() + "?mode=ro", uri=True, timeout=0)
+                try:
+                    rows = connection.execute(
+                        "SELECT conversation_id, title, preview, step_count, last_modified_time, "
+                        "workspace_uris, parent_conversation_id, nesting_depth "
+                        "FROM conversation_summaries"
+                    ).fetchall()
+                finally:
+                    connection.close()
+            except (sqlite3.Error, OSError):
+                return self._conversations
+            items = []
+            for cid, title, preview, steps, modified, workspace_uris, parent, depth in rows:
+                cid = str(cid or "")
+                if not CONVERSATION_ID.fullmatch(cid) or not isinstance(steps, int) or steps <= 0 or depth or parent:
+                    continue
+                active = iso_seconds(modified)
+                if not active:
+                    continue
+                path = self.sessions / f"{cid}.db"
+                try:
+                    raw_uris = json.loads(workspace_uris or "[]")
+                except (ValueError, TypeError, RecursionError):
+                    raw_uris = []
+                folders = [uri_folder(uri) for uri in raw_uris] if isinstance(raw_uris, list) else []
+                clean_title = first_line(str(title or "").replace("\x00", "")) or \
+                    first_line(str(preview or "").replace("\x00", ""))
+                items.append((Conversation(cid, path, active, clean_title), folders))
+            items.sort(key=lambda item: item[0].active, reverse=True)
+            self._conversations = {conv.id: (conv, folders) for conv, folders in items}
+        return self._conversations
+
+    def transcript(self, path):
+        """Check only candidate transcripts, once per plan. A summary can outlive its steps."""
+        if path in self._transcripts:
+            return self._transcripts[path]
+        self._transcripts[path] = None
+        try:
+            stat = path.stat()
+            connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
+            try:
+                if connection.execute("SELECT 1 FROM steps LIMIT 1").fetchone():
+                    self._transcripts[path] = stat
+            finally:
+                connection.close()
+        except (sqlite3.Error, OSError):
+            return None
+        return self._transcripts[path]
+
+    def find(self, folder, conversation):
+        path = self.sessions / f"{conversation}.db"
+        stat = self.transcript(path)
+        if not stat:
+            return None
+        entry = self.all_conversations().get(conversation)
+        return entry[0] if entry else Conversation(conversation, path, stat.st_mtime)
+
+    def newest(self, folder, before, claimed, window=None):
+        """Return the newest top-level conversation whose workspaces include this folder before that time, and not claimed."""
+        for conversation, folders in self.all_conversations().values():
+            if conversation.id in claimed or not any(p and same_folder(p, folder) for p in folders):
+                continue
+            stat = self.transcript(conversation.path)
+            if stat and min(getattr(stat, "st_birthtime", stat.st_ctime), stat.st_mtime, conversation.active) <= before:
+                return conversation, "the newest Antigravity conversation of its folder"
+        return None, ""
+
+
 def command(role, conversation):
-    return f"claude --resume {conversation}" if role == "Claude" else f"codex resume {conversation}"
+    if role == "Claude":
+        return f"claude --resume {conversation}"
+    if role == "Antigravity":
+        return f"agy --conversation {conversation}"
+    return f"codex resume {conversation}"
 
 
 def conversation_plan(layout, starting):
@@ -311,7 +430,7 @@ def conversation_plan(layout, starting):
     recorded conversation without a transcript never got a message: its pane
     starts a new one, as it was. Every delivery is the start of its pane.
     """
-    stores = {"Claude": Claude(), "Codex": Codex()}
+    stores = {"Claude": Claude(), "Codex": Codex(), "Antigravity": Antigravity()}
     panes, lines = [], []
     for session in starting:
         try:
@@ -340,12 +459,15 @@ def conversation_plan(layout, starting):
     deliveries = []
     for session, role, pane, recorded, window, before in panes:
         where = f"{pane} of session {session.name}"
-        agent = "Claude conversation" if role == "Claude" else "Codex thread"
+        agent = {"Claude": "Claude conversation", "Codex": "Codex thread",
+                 "Antigravity": "Antigravity conversation"}[role]
         conversation, how = found.get((session.name, pane)), "TUIOS recorded it in this pane"
         if (session.name, pane) in empty:
             newest, _ = stores[role].newest(session.folder, before, claimed)
+            reason = "has no readable transcript with steps" if role == "Antigravity" else \
+                "has no transcript, so it never got a message"
             lines.append(f"NOTE {where} starts a new conversation: the one TUIOS recorded there, {recorded}, "
-                         "has no transcript, so it never got a message"
+                         f"{reason}"
                          + (f"; the newest {agent} of its folder is {newest.id}, {newest.describe()}: "
                             f"{command(role, newest.id)} in that pane resumes it" if newest else ""))
             continue
