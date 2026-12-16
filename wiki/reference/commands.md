@@ -633,11 +633,12 @@ rights are required. Setup, expiry and alternate config paths:
 
 ### `sshagent-start.bat`
 
-Optional CMD startup hook for `senv.local.bat`, including tuitp panes. Calls
-`sshagent ensure` without prompting when an agent config exists and imports
-the recovered agent environment. Skips unconfigured stations; reports recovery
-failures but returns success so terminal activation continues. Git signing
-still requires the key. See [SSH agent setup](../how-to/use-ssh-agent.md).
+Optional CMD hook for `senv.local.bat`, including tuitp panes. After activation,
+`senv.bat` imports the saved socket and runs recovery in the background without
+prompting. A new agent produces one INFO line. An already loaded key produces
+no output. If the socket changes, run `sshagent status` to import it in this CMD.
+Direct calls outside activation wait for recovery. See
+[SSH agent setup](../how-to/use-ssh-agent.md).
 
 ### `ssh-sign.bat`
 

@@ -1,13 +1,15 @@
 # Windows PowerShell 5.1 helper for sshagent.bat. No service or administrator needed.
 [CmdletBinding()]
 param(
-    [ValidateSet('load', 'status', 'ensure', 'tool')][string]$Mode = 'load',
+    [ValidateSet('load', 'status', 'ensure', 'tool', 'startup')][string]$Mode = 'load',
     [Parameter(Mandatory = $true)][string]$ConfigPath,
-    [Parameter(Mandatory = $true)][string]$OutputPath
+    [string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
 $agentMutex = $null
 $locked = $false
+$background = $Mode -eq 'startup'
+$started = $false
 
 function Expand-LocalPath([string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { throw 'An absolute path is required.' }
@@ -119,7 +121,14 @@ printf '%s\n' "$SENV_SSHAGENT_PASSPHRASE"
         $env:SSH_ASKPASS = $askpass.Replace('\', '/')
         $env:SSH_ASKPASS_REQUIRE = 'force'
         $env:SENV_SSHAGENT_PASSPHRASE = $passphrase
-        & $script:agentAdd -t $Lifetime $Key
+        if ($background) {
+            # ssh-add writes its success notices to stderr.
+            $ErrorActionPreference = 'Continue'
+            & $script:agentAdd -t $Lifetime $Key 2>&1 | Out-Null
+            $ErrorActionPreference = 'Stop'
+        } else {
+            & $script:agentAdd -t $Lifetime $Key
+        }
         $code = $LASTEXITCODE
     } finally {
         foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
@@ -155,6 +164,7 @@ function Start-UserAgent {
 }
 
 try {
+    if (-not $background -and -not $OutputPath) { throw 'OutputPath is required.' }
     $ConfigPath = Expand-LocalPath $ConfigPath
     if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
         throw "Private config missing: $ConfigPath. Copy sshagent.example.json there and set privateKey."
@@ -217,8 +227,12 @@ try {
             $env:SSH_AGENT_PID = $state.pid
             Assert-AgentEnvironment
             $agent = Get-AgentKeys
-        } catch { Write-Host 'sshagent: ignoring invalid saved agent state.' }
+        } catch {
+            if (-not $background) { Write-Host 'sshagent: ignoring invalid saved agent state.' }
+        }
     }
+    # A ready saved agent needs neither a state rewrite nor a shell export.
+    if ($background -and $agent.Alive -and (Test-ConfiguredKey $agent.Keys)) { exit 0 }
     if (-not $agent.Alive -and $inheritedSocket) {
         $env:SSH_AUTH_SOCK = $inheritedSocket
         $env:SSH_AGENT_PID = $inheritedPid
@@ -236,8 +250,9 @@ try {
         Assert-AgentEnvironment
         $agent = Get-AgentKeys
         if (-not $agent.Alive) { throw 'The new SSH agent is not reachable.' }
-        Write-Host 'sshagent: started a user agent.'
-    } else { Write-Host 'sshagent: reusing the running agent.' }
+        $started = $true
+        if (-not $background) { Write-Host 'sshagent: started a user agent.' }
+    } elseif (-not $background) { Write-Host 'sshagent: reusing the running agent.' }
 
     # Save before a possible prompt failure, so the next attempt reuses this agent.
     if ($Mode -ne 'status') { Save-AgentState }
@@ -247,10 +262,12 @@ try {
         $passphrasePath = "$keyPath.passphrase"
         if (Test-Path -LiteralPath $passphrasePath -PathType Leaf) {
             Assert-IgnoredByGit $passphrasePath
-            Write-Host "sshagent: loading $fingerprint for $lifetime seconds with the passphrase in $passphrasePath."
+            if (-not $background) {
+                Write-Host "sshagent: loading $fingerprint for $lifetime seconds with the passphrase in $passphrasePath."
+            }
             Add-KeyWithPassphraseFile $keyPath $passphrasePath $lifetime
         } else {
-            if ($Mode -eq 'ensure') {
+            if ($background -or $Mode -eq 'ensure') {
                 throw 'Signing key is not loaded and no private passphrase file is available. Run sshagent load in an interactive CMD to unlock it, then retry.'
             }
             Write-Host "sshagent: loading $fingerprint for $lifetime seconds. Enter the passphrase locally if asked."
@@ -261,11 +278,27 @@ try {
         if (-not $agent.Alive -or -not (Test-ConfiguredKey $agent.Keys)) {
             throw 'The configured public key does not match a key loaded into the agent.'
         }
-    } else { Write-Host "sshagent: configured key $fingerprint is already loaded." }
+    } elseif (-not $background) { Write-Host "sshagent: configured key $fingerprint is already loaded." }
+    if ($background) {
+        if ($started -and -not $env:ECHOS_OFF) {
+            $echos = Join-Path $PSScriptRoot '..\batcolors\echos.bat'
+            if (Test-Path -LiteralPath $echos) {
+                $env:CURRENT_SCRIPT = 'senv.bat'
+                & $echos :info 'SSH agent started and signing key loaded.'
+            } else {
+                Write-Host 'INFO: [senv.bat] SSH agent started and signing key loaded.'
+            }
+        }
+        exit 0
+    }
     Assert-AgentEnvironment
     [IO.File]::WriteAllLines($OutputPath, @("SSH_AUTH_SOCK=$env:SSH_AUTH_SOCK", "SSH_AGENT_PID=$env:SSH_AGENT_PID", "SENV_SSH_KEYGEN=$keygen"), [Text.UTF8Encoding]::new($false))
     exit 0
 } catch {
+    if ($background) {
+        [Console]::Error.WriteLine('sshagent: WARNING: SSH key recovery failed. Run sshagent load to retry.')
+        exit 1
+    }
     [Console]::Error.WriteLine("sshagent: ERROR: " + $_.Exception.Message)
     exit 1
 } finally {

@@ -241,6 +241,77 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(len(self.agents), 1)
         self.assertEqual(sum("started a user agent" in r.stdout for r in results), 1)
 
+    def test_senv_local_hook_runs_after_activation_and_reuse_is_silent(self):
+        key = self.encrypted_key_with_passphrase_file(b"disposable-test-passphrase\n")
+        home = self.folder / "home"
+        folder = home / "bin"
+        folder.mkdir(parents=True)
+        (home / "batcolors").mkdir()
+        for name in ("echos.bat", "echos_macros.bat"):
+            shutil.copy2(ROOT / "batcolors" / name, home / "batcolors")
+        for name in ("senv.bat", "sshagent-start.bat", "sshagent.ps1", "sshagent.bat"):
+            shutil.copy2(ROOT / "bin" / name, folder)
+        (home / "usernamel").write_text("test\n")
+        (folder / "senv.local.pre.bat").write_text(
+            'set "HOME=%USERPROFILE%"\nset "PROG=%HOME%"\nset "PRGS=%HOME%"\n')
+        for name in ("senv.custom.bat", "senv.local.bat", "senv_doskey.bat"):
+            (folder / name).write_text("exit /b 0\n")
+        runner = home / "run.cmd"
+        runner.write_text(
+            '@echo off\ncall "%USERPROFILE%\\bin\\senv.bat"\n'
+            'echo RETURNED=%SSH_AUTH_SOCK%\nexit /b %errorlevel%\n')
+        env = dict(self.env, USERPROFILE=str(home), NOCOLORS="1")
+        for name in ("ECHOS_OFF", "internalsenvcall", "SENV_TIMING", "ECHOS_STACK"):
+            env.pop(name, None)
+
+        def activate(**extra):
+            with subprocess.Popen(
+                ["cmd.exe", "/d", "/c", str(runner)], cwd=home, env=env | extra,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW, text=True,
+            ) as cmd:
+                # The worker inherits the output pipe. Wait for CMD separately.
+                cmd.wait(timeout=15)
+                output, _ = cmd.communicate(timeout=45)
+            if self.state.exists():
+                state = json.loads(self.state.read_text(encoding="utf-8-sig"))
+                self.agents.add((state["socket"], state["pid"]))
+            self.assertEqual(cmd.returncode, 0, output)
+            return output
+
+        self.assertNotIn("SSH", activate())
+        self.assertFalse(self.state.exists())
+        (folder / "senv.local.bat").write_text('call "%~dp0sshagent-start.bat"\n')
+        self.assertNotIn("SSH", activate(internalsenvcall="1"))
+        self.assertFalse(self.state.exists())
+        first = activate()
+        self.assertIn("senv activated", first)
+        self.assertEqual(first.count("INFO"), 1, first)
+        self.assertIn("[senv.bat] SSH agent started and signing key loaded.", first)
+        self.assertEqual(len(first.splitlines()), 3, first)
+        self.assertLess(first.index("senv activated"), first.index("INFO"))
+        self.assertLess(first.index("RETURNED="), first.index("INFO"))
+        self.assertEqual(self.ssh_add("-L").returncode, 0)
+        stamp = self.state.stat().st_mtime_ns
+        repeat = activate()
+        self.assertIn("RETURNED=" + self.agent_env()["SSH_AUTH_SOCK"], repeat)
+        self.assertEqual(len(repeat.splitlines()), 2, repeat)
+        self.assertEqual(self.state.stat().st_mtime_ns, stamp)
+
+        self.assertEqual(self.ssh_add("-d", str(key) + ".pub").returncode, 0)
+        self.assertEqual(len(activate().splitlines()), 2)
+        self.assertEqual(self.ssh_add("-L").returncode, 0)
+        self.assertEqual(len(self.agents), 1)
+
+        self.assertEqual(self.ssh_add("-d", str(key) + ".pub").returncode, 0)
+        Path(str(key) + ".passphrase").unlink()
+        failed = activate()
+        self.assertIn("WARNING", failed)
+        self.assertNotIn("INFO", failed)
+        self.assertLess(failed.index("senv activated"), failed.index("WARNING"))
+        self.config.unlink()
+        self.assertEqual(len(activate().splitlines()), 2)
+
     def test_exported_agent_can_sign_and_verify_a_git_commit(self):
         self.assert_success(self.run_launcher())
         env = self.agent_env()

@@ -115,12 +115,18 @@ optional hook to `%HOME%\bin\senv.local.bat`:
 if exist "%~dp0sshagent-start.bat" call "%~dp0sshagent-start.bat"
 ```
 
-The startup helper skips stations without an agent config. Otherwise it uses
-`sshagent ensure` to recover the agent and reload an expired key from the
-existing private passphrase file, without prompting. It imports the recovered
-agent environment into the shell. A recovery failure is reported but returns
-success to shell activation, so Claude, Codex and CMD panes can still start.
-Git signing remains strict and retries recovery when a signature is needed.
+Only machines with this hook and an agent configuration request recovery.
+After the activation message, `senv.bat` starts the check in the background.
+It prints one INFO line when it starts an agent and loads the key. An agent
+with the key already loaded stays silent. The check can reload an expired
+key from the private passphrase file without prompting. A warning leaves the
+terminal usable. Git signing retries recovery when a signature is needed.
+
+CMD imports the last saved socket immediately. If the background check creates
+a new socket, it cannot update the running CMD. Run `sshagent status` after
+the INFO line to import that socket before using SSH in the same window.
+Calling `sshagent-start.bat` outside activation still waits for recovery and
+exports the socket before returning.
 
 Replace any startup hook that calls `sshagent status`: that command only
 checks the key and returns an error after expiry; it cannot recover it.

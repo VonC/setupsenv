@@ -151,7 +151,9 @@ call "%senv_custom%"
 set "senv_t_m=%senv_t_m%;%TIME%=senv.custom.bat"
 set "senv_custom="
 set "senv_profile_pre="
-call %HOME%\bin\senv.local.bat
+rem Only a local call to sshagent-start requests recovery for this activation.
+set "_senv_sshagent=defer"
+call "%HOME%\bin\senv.local.bat"
 set "senv_t_m=%senv_t_m%;%TIME%=senv.local.bat"
 
 if exist "%script_dir_bin%\profile" (
@@ -183,12 +185,15 @@ call "%HOME%\bin\senv_doskey.bat"
 set "script_dir_bin="
 call:senv_t_end
 if "%internalsenvcall%"=="1" (
+   set "_senv_sshagent="
    set "bc="
    set "senv_dir="
    set "senv_t_elapsed="
    goto:eof
 )
 %_ok% "%local_senv%%no_local_senv%senv activated in %senv_t_elapsed%: senv_dir='%senv_dir%'"
+if "%_senv_sshagent%"=="pending" call "%HOME%\bin\sshagent-start.bat" async
+set "_senv_sshagent="
 set "senv_t_elapsed="
 set "senv_dir="
 set ASCII27=
