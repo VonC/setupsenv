@@ -127,12 +127,14 @@ exit /b !ghclear_rc!
 rem Sets ghclear_gh to the gh.exe to drive, the senv one first, one on PATH
 rem otherwise, and makes sure it holds a usable login.
 :find_gh
-set "ghclear_gh=%PRGS%\ghs\gh-cli\bin\gh.exe"
+set "ghclear_gh=%PRGS%\ghs\current\bin\gh.exe"
+if exist "%ghclear_gh%" goto:gh_found
+set "ghclear_gh=%PRGS%\ghs\current\gh.exe"
 if exist "%ghclear_gh%" goto:gh_found
 set "ghclear_gh="
 for /f "usebackq delims=" %%g in (`"%ghclear_where%" gh.exe 2^>NUL`) do if not defined ghclear_gh set "ghclear_gh=%%g"
 if not defined ghclear_gh (
-   %_fatal% "No gh.exe found, neither '%PRGS%\ghs\gh-cli\bin\gh.exe' nor one on PATH" 42
+   %_fatal% "No gh.exe found, neither under '%PRGS%\ghs\current' nor one on PATH" 42
 )
 :gh_found
 "%ghclear_gh%" auth status >NUL 2>&1

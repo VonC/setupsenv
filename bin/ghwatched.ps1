@@ -85,12 +85,15 @@ function Find-Gh {
         exit 42
     }
     if ($env:PRGS) {
-        $senvGh = Join-Path $env:PRGS 'ghs\gh-cli\bin\gh.exe'
-        if (Test-Path -LiteralPath $senvGh -PathType Leaf) { return $senvGh }
+        # bin\gh.exe in the zip install, gh.exe at the root of the system one.
+        foreach ($relative in 'ghs\current\bin\gh.exe', 'ghs\current\gh.exe') {
+            $senvGh = Join-Path $env:PRGS $relative
+            if (Test-Path -LiteralPath $senvGh -PathType Leaf) { return $senvGh }
+        }
     }
     $onPath = Get-Command gh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($onPath) { return $onPath.Source }
-    Write-Problem "No gh.exe found, neither '$env:PRGS\ghs\gh-cli\bin\gh.exe' nor one on PATH"
+    Write-Problem "No gh.exe found, neither under '$env:PRGS\ghs\current' nor one on PATH"
     exit 42
 }
 
