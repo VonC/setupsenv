@@ -675,9 +675,10 @@ Details: [git configuration](git-configuration.md).
 
 ### `ghclear [all] [yes] [read] [dry]`
 
-Clears the GitHub notification inbox through `gh api`, using
-`%PRGS%\ghs\gh-cli\bin\gh.exe` first and a `gh.exe` on `PATH` otherwise. The
-`gh` login needs the `notifications` or the `repo` scope.
+Clears the GitHub notification inbox through `gh api`, using the senv
+`gh.exe` first, `%PRGS%\ghs\current\bin\gh.exe` for the zip install or
+`%PRGS%\ghs\current\gh.exe` for the system one, and a `gh.exe` on `PATH`
+otherwise. The `gh` login needs the `notifications` or the `repo` scope.
 
 | Argument | Behavior |
 | --- | --- |
