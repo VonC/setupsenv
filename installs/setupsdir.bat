@@ -80,6 +80,13 @@ if errorlevel 1 (
 )
 %_ok% "driveUNCPath '%driveUNCPath%' is accessible"
 
+rem Unattended publication can use the configured share without starting
+rem Explorer to reconnect a mapped drive on the desktop.
+if "%SENV_PUBLISH_UNC%"=="1" (
+    set "driveLetter="
+    goto:networkPathOnly
+)
+
 call "%senv_dir%\installs\drive_detection.bat" "%driveUNCPath%"
 set "dl=%custom_dir%\driverLetter.bat"
 %_info% "=== first call to drive_detection: type '%dl%'"

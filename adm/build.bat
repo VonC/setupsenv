@@ -103,9 +103,15 @@ if not defined foundMatch (
 goto:eof
 
 :build_for_profile
+set "setupsdir="
 call "%custom_dir%\setupsdir_%profile%.bat"
 if errorlevel 1 (
-    %_error% "Unable to call '%custom_dir%\setupsdir_%profile%.bat'" && exit /b 1)
+    %_error% "Unable to call '%custom_dir%\setupsdir_%profile%.bat'"
+    exit /b 1
+)
+if not defined setupsdir (
+    %_error% "Missing setup directory for '%profile%'"
+    exit /b 1
 )
 %_info% "setupsdir='%setupsdir%'"
 for %%i in ("%setupsdir%\..") do ( set "remote_senv_dir=%%~fi" )
@@ -149,7 +155,10 @@ IF %ERRORLEVEL% LSS 8 (
     set OK=%ERRORLEVEL%
 )
 rem echo "OK='%OK%' '!OK!'"
-if not "%OK%"=="ok" ( %_error% "Unable to robocopy '%builds_dir%\senv_%profile%-zip.exe' to '%setupsdir%': errorlevel '%OK%'" && exit /b 1)
+if not "%OK%"=="ok" (
+    %_error% "Unable to robocopy '%builds_dir%\senv_%profile%-zip.exe' to '%setupsdir%': errorlevel '%OK%'"
+    exit /b 1
+)
 %_ok% "senv_%profile%-zip.exe updated from '%builds_dir%' to '%setupsdir%'"
 
 copy /Y "%custom_dir%\version" "%remote_senv_dir%\version"
