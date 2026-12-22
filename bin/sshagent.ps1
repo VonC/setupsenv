@@ -10,6 +10,8 @@ $agentMutex = $null
 $locked = $false
 $background = $Mode -eq 'startup'
 $started = $false
+# A local agent answers ssh-add in milliseconds; this only bounds a stuck one.
+$agentTimeoutSeconds = 10
 
 function Expand-LocalPath([string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { throw 'An absolute path is required.' }
@@ -39,10 +41,36 @@ function Resolve-PhysicalPath([string]$Path, [int]$Depth = 0) {
 
 function Get-AgentKeys {
     # ssh-add: 0 = identities, 1 = empty agent, 2 = unreachable agent.
-    $ErrorActionPreference = 'Continue'
-    $lines = @(& $script:agentAdd -L 2>$null)
-    $code = $LASTEXITCODE
-    return [pscustomobject]@{ Alive = ($code -eq 0 -or $code -eq 1); Keys = $lines }
+    # An agent can accept the connection and never answer (seen with a stale
+    # agent left by an older Git for Windows build). Past the timeout, end
+    # ssh-add and count the agent as unreachable, so the caller tries the next
+    # agent or starts a fresh one instead of hanging the signing command.
+    $info = [Diagnostics.ProcessStartInfo]::new($script:agentAdd, '-L')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $process.StandardInput.Close()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $null = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($script:agentTimeoutSeconds * 1000)) {
+            try { $process.Kill() } catch { }
+            $null = $process.WaitForExit(5000)
+            if (-not $background) {
+                Write-Host "sshagent: the agent at $env:SSH_AUTH_SOCK did not answer within $script:agentTimeoutSeconds seconds."
+            }
+            return [pscustomobject]@{ Alive = $false; Keys = @() }
+        }
+        $process.WaitForExit()
+        $lines = @($output.Result -split '\r?\n' | Where-Object { $_ })
+        $code = $process.ExitCode
+        return [pscustomobject]@{ Alive = ($code -eq 0 -or $code -eq 1); Keys = $lines }
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function Test-ConfiguredKey($Keys) {
