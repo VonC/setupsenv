@@ -17,6 +17,8 @@ cover publication and existing settings.
 `adm\build_all.bat` now builds profiles such as `team` and `team_test` once
 each and reports a failure if any profile fails. Set `SENV_PUBLISH_UNC=1`
 in an unattended build shell to publish directly to the configured shares.
+The `pb` and `ba` aliases report inaccessible shares. The build verifies
+that the remote executable matches the local copy before updating `version`.
 
 ## GitHub CLI discovery
 

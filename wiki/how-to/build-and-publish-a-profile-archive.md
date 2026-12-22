@@ -57,13 +57,17 @@ see [Create a team profile](create-a-team-profile.md).
      `remote_setup.bat` and `ss.bat` come from `adm\custom\`; a file with
      the same name in `custom\` takes precedence.
 
-4. Run `adm\build_all.bat` to build every profile, including names with
-   underscores. The script continues after a failure, lists failed profiles
-   in `builds\build_all.log` and returns a nonzero exit code if any failed.
+4. In a local senv shell, run `ba` (`adm\build_all.bat`) to build every profile,
+   including names with underscores. The script continues after a failure,
+   lists failed profiles in `builds\build_all.log` and returns a nonzero
+   exit code if any failed.
    For an unattended build, set `SENV_PUBLISH_UNC=1` in the build shell to
    use the configured network paths without reconnecting mapped drives.
 
-5. Publish tool archives, independently of the senv build:
+5. Publish tool archives separately. Run `lsenv` to load the local aliases,
+   then `pb <archive-pattern> all` before `ba`. Both commands return a
+   nonzero exit code if a target share is unavailable. The build compares
+   each copied executable with its source before updating `version`.
 
    - `adm\publish.bat <archive-pattern> [profile|local|all]`: pushes one
      downloaded archive to every profile share whose list contains that tool.

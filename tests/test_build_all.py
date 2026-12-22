@@ -49,3 +49,30 @@ class BuildAllTest(unittest.TestCase):
 
     def test_missing_profiles_is_an_error(self):
         self.assertEqual(self.run_build().returncode, 1)
+
+
+@unittest.skipUnless(os.name == "nt", "Requires robocopy and fc.exe")
+class CopyArchiveTest(unittest.TestCase):
+    def test_detects_an_old_archive_with_the_same_size_and_time(self):
+        with tempfile.TemporaryDirectory(prefix="senv copy ") as tmp:
+            root = Path(tmp)
+            script = Path(__file__).resolve().parents[1] / "adm" / "copy_archive.bat"
+            shutil.copy(script, root)
+            source, target = root / "source", root / "team share"
+            source.mkdir()
+            target.mkdir()
+            archive = source / "profile.exe"
+            remote = target / archive.name
+            command = ["cmd.exe", "/d", "/c", "copy_archive.bat",
+                       source.name, target.name, archive.name, "verify"]
+
+            def copy():
+                return subprocess.run(command, cwd=root, capture_output=True, timeout=30)
+
+            self.assertNotEqual(copy().returncode, 0)
+            archive.write_bytes(b"new")
+            self.assertEqual(copy().returncode, 0)
+            self.assertEqual(remote.read_bytes(), archive.read_bytes())
+            remote.write_bytes(b"old")
+            shutil.copystat(archive, remote)
+            self.assertNotEqual(copy().returncode, 0)

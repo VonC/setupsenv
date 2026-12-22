@@ -49,7 +49,8 @@ del a
 
 if "%sfound%"=="Downloads" (
     %_info% "Must move match '%fname%' from Downloads to setup"
-    call:rbc "%setup_dir%" "%dl_dir%"
+    call "%~dp0copy_archive.bat" "%dl_dir%" "%setup_dir%" "%fname%" verify
+    if errorlevel 1 exit /b 1
     del "%dl_dir%\%fname%"
 )
 
@@ -139,6 +140,7 @@ if "%output_cnt%"=="0" (
     popd
     %_fatal% "No s*_* detected in custom" 1
 )
+set "publish_failed="
 rem One profile per iteration, each handled by a subroutine: a 'goto' inside a for
 rem block ends the whole loop, which used to stop the publication at the first share
 rem already holding the file.
@@ -148,7 +150,8 @@ for /L %%n in (1 1 !output_cnt!) DO (
     call:publish_to_profile
 )
 popd
-goto:eof
+if defined publish_failed exit /b 1
+exit /b 0
 
 :publish_to_profile
 if not "%team%"=="all" (
@@ -163,11 +166,13 @@ call "%custom_dir%\%sc%"
 set "spath=%setupsdir%"
 %_info% "sc='%sc%', profile='%profile%', team='%team%', name='%name%', spath='%spath%'"
 if "%spath%"=="" (
+    set "publish_failed=1"
     %_error% "spath is empty: skipped"
     goto:eof
 )
 dir "%spath%" > NUL
 if errorlevel 1 (
+    set "publish_failed=1"
     %_error% "Target path '%spath%' not accessible: skipped"
     goto:eof
 )
@@ -215,7 +220,13 @@ if exist "%dstdir%\%fname%" (
     )
 )
 %_task% "Must copy '%name%' to '%dstdir%'"
-call:rbc "%dstdir%"
+call "%~dp0copy_archive.bat" "%setup_dir%" "%dstdir%" "%fname%"
+if errorlevel 1 (
+    set "publish_failed=1"
+    %_error% "Failed to publish '%fname%' to '%dstdir%'"
+    goto:eof
+)
+%_ok% "%fname% updated in '%dstdir%'"
 goto:eof
 
 :match_prgs_list
@@ -273,25 +284,6 @@ if defined forcePB (
     set "name_ok=true"
 )
 rem %_info% "name_ok='%name_ok%'"
-goto:eof
-
-:rbc
-cd
-set "dst=%1"
-set "src=%2"
-if "%src%"=="" ( set "src=%setup_dir%" )
-%_task% "  (%profile%) Must robocopy '%name%': '%fname%' from '%src%' to '%dst%'"
-%_info% "Robocopy '%fname%' from '%src%' to '%dst%'"
-robocopy /Z /R:5 /W:5 /TBD /MT:16 /NJH /NJS %src% %dst% %fname%
-IF %ERRORLEVEL% LSS 8 (
-    rem echo "ERRORLEVEL='%ERRORLEVEL%'"
-    SET "OK=ok"
-) else (
-    set OK=%ERRORLEVEL%
-)
-rem echo "OK='%OK%' '!OK!'"
-if not "%OK%"=="ok" ( %_error% "Unable to robocopy '%src%\%name%' to '%dst%': errorlevel '%OK%'" && goto:eof)
-%_ok% "%name% updated from '%src%' to '%dst%'"
 goto:eof
 
 :execcmd

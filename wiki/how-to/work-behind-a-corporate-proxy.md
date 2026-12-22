@@ -46,10 +46,12 @@ Sessions then point at that local port.
 
 Publish the Windows x64 archive separately from the profile build. For
 example, place the verified ZIP in `%PRGS%\setup` and run the following
-command from the maintainer checkout.
+commands from the maintainer checkout.
 
 ```cmd
-adm\publish.bat px-v0.13.2-windows-amd64.zip all
+lsenv
+pb px-v0.13.2-windows-amd64.zip all
+ba
 ```
 
 Check that the intended ZIP is last in `dir /OD /B px-*` in each profile

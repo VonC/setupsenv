@@ -146,25 +146,12 @@ cd "%custom_dir%"
 
 %_task% "Must update 'senv_%profile%-zip.exe' from '%builds_dir%' to '%setupsdir%'"
 rem @echo on
-set OK="KO"
-robocopy "%builds_dir%" "%setupsdir%" "senv_%profile%-zip.exe" /Z /R:2 /W:2 /TBD /MT:16 /NJH /NJS
-IF %ERRORLEVEL% LSS 8 (
-    rem echo "ERRORLEVEL='%ERRORLEVEL%'"
-    SET "OK=ok"
-) else (
-    set OK=%ERRORLEVEL%
-)
-rem echo "OK='%OK%' '!OK!'"
-if not "%OK%"=="ok" (
-    %_error% "Unable to robocopy '%builds_dir%\senv_%profile%-zip.exe' to '%setupsdir%': errorlevel '%OK%'"
+call "%~dp0copy_archive.bat" "%builds_dir%" "%setupsdir%" "senv_%profile%-zip.exe" verify
+if errorlevel 1 (
+    %_error% "Failed to copy or verify senv_%profile%-zip.exe in '%setupsdir%'"
     exit /b 1
 )
 %_ok% "senv_%profile%-zip.exe updated from '%builds_dir%' to '%setupsdir%'"
-
-copy /Y "%custom_dir%\version" "%remote_senv_dir%\version"
-if errorlevel 1 (
-    %_fatal% "Unable to copy 'version' from '%custom_dir%' to '%remote_senv_dir%'" && exit /b 1)
-)
 
 copy /Y "%bc%\echos_macros.bat" "%remote_senv_dir%\echos_macros.bat"
 if errorlevel 1 (
@@ -208,6 +195,12 @@ if "%setupsdirsenv%"=="" (
 sed "s/_profile_/%profile%/g" "%script_dir%\call_remote_setup.bat" > "%setupsdirsenv%\s.bat"
 if errorlevel 1 (
     %_fatal% "Unable to copy 'call_remote_setups.bat' from '%script_dir%' to '%setupsdirsenv%' as 's.bat'" && exit /b 1)
+)
+rem Mark the revision published only after the archive and bootstrap are in place.
+copy /Y "%custom_dir%\version" "%remote_senv_dir%\version"
+if errorlevel 1 (
+    %_error% "Unable to update version in '%remote_senv_dir%'"
+    exit /b 1
 )
 if exist "%builds_dir%\build.post.bat" ( call "%builds_dir%\build.post.bat" )
 exit /b 0
