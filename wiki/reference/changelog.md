@@ -2,27 +2,24 @@
 
 <img src="../assets/logo-senv-transparent.png" alt="" height="90" align="right">
 
-Changes since the 2026-11-30 build (`86b8888`). The custom revision is
-unchanged.
+Changes since the December 16 build (`b547a68`).
 
-## Updating a checkout
+## Proxy connections in parallel sessions
 
-Save local work outside the installation directory before running `up`.
-The update replaces tracked files and Git metadata, including the index.
+Px 0.13.2 keeps HTTPS tunnels open without occupying one thread per tunnel.
+For example, to upgrade while several terminals are open, run `up pxs`.
+After active transfers finish, run `pxkill`, then `px` and `ei`.
+[Proxy upgrade instructions](../how-to/work-behind-a-corporate-proxy.md#upgrade-px-on-a-team-share)
+cover publication and existing settings.
 
-New archives leave local Git hooks on the build machine. On an existing
-installation, `setup.bat` updates the original sensitive hooks shipped by
-older builds. If the recorded Python is missing, a commit prints a warning
-and skips the affected check. Reinstall the hooks with a local llm-shared
-environment to restore the check. Custom hooks stay in place.
+## Building profiles
 
-## Terminal sessions
+`adm\build_all.bat` now builds profiles such as `team` and `team_test` once
+each and reports a failure if any profile fails. Set `SENV_PUBLISH_UNC=1`
+in an unattended build shell to publish directly to the configured shares.
 
-When `tuitp` starts a session, the agent that last worked in that checkout
-gets the resume request. A second agent in that session gets the review
-request. For example, reopening a project after reading its resume notes
-still starts the resume process.
+## GitHub CLI discovery
 
-A process ID reused by an inaccessible process no longer stops tab tracking.
-If a tab hangs, `tuitp stop` finishes closing the other sessions and reports
-the stuck tab.
+The GitHub CLI wrappers now find `gh.exe` under `ghs\current` in both ZIP
+and system installations. For example, `ghclear` checks the `bin` directory
+and then the root of `current` before searching the command path.

@@ -42,6 +42,27 @@ Sessions then point at that local port.
    `%HOME%` and launches px. After that, each session inherits the proxy
    variables from `senv.custom.bat`.
 
+## Upgrade Px on a team share
+
+Publish the Windows x64 archive separately from the profile build. For
+example, place the verified ZIP in `%PRGS%\setup` and run the following
+command from the maintainer checkout.
+
+```cmd
+adm\publish.bat px-v0.13.2-windows-amd64.zip all
+```
+
+Check that the intended ZIP is last in `dir /OD /B px-*` in each profile
+setup directory. Setup selects the most recently modified matching file.
+
+On a client, run `up pxs` for a targeted update. Setup preserves an existing
+`%HOME%\px.ini`. Once active transfers finish, run `pxkill`, then `px` and
+`ei`. The running proxy keeps its old code until restarted. The quick
+`upg` command only refreshes Git and the senv scripts.
+
+Px 0.13.2 relays established CONNECT tunnels asynchronously. Its defaults
+of one worker and 32 threads allow many terminals to share the proxy.
+
 ## Daily use
 
 - `ti` (testinternet): checks connectivity with the portable `curl` against
