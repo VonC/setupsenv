@@ -168,6 +168,23 @@ class ClaudeTests(Profiles):
         self.assertRegex(lines[0], rf"^RESUME Claude pdf of session one: claude --resume {uuid(1)}, 'Renamed', "
                                    r"last active \d{4}-\d\d-\d\d \d\d:\d\d \(TUIOS recorded it in this pane\)$")
 
+    def test_claude_title_does_not_redirect_resume_to_a_newer_transcript(self):
+        self.claude(self.folder, uuid(1), PAST)
+        self.claude(self.folder, uuid(2), SAVED - 60)
+        self.tuios("one", {"custom_name": "item 5 plans", "id": uuid(10),
+                           "agent_session_harness": "claude-code", "agent_session_id": uuid(1)})
+        deliveries, _ = self.plan("=== A\n+ FOLDER|one|claude|pdf")
+        self.assertEqual(deliveries, [{"session": "one", "window": "Claude pdf",
+                                       "resume": uuid(1), "target": uuid(10)}])
+
+    def test_ambiguous_claude_windows_do_not_pick_an_arbitrary_target(self):
+        self.claude(self.folder, uuid(1), PAST)
+        self.tuios("one", *({"custom_name": "review", "id": uuid(n + 10),
+                             "agent_session_harness": "claude-code", "agent_session_id": uuid(n)}
+                            for n in (1, 2)))
+        deliveries, _ = self.plan("=== A\n+ FOLDER|one|claude")
+        self.assertNotIn("target", deliveries[0])
+
     def test_a_recorded_conversation_without_transcript_starts_a_new_one(self):
         self.claude(self.folder, uuid(2), PAST, prompt="Range confirmed?")
         self.tuios("one", {"custom_name": "Claude", "agent_session_id": uuid(1),

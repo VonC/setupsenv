@@ -521,8 +521,13 @@ class Windows:
 
     def pane_names(self, session):
         """Return the names that address the panes of a session, as set-window --name gave them."""
+        return self.pane_addresses(session)[0]
+
+    def pane_addresses(self, session):
+        """Return the live pane names and window IDs from one TUIOS snapshot."""
         windows = json.loads(self.command("list-windows", "-s", session, "--json")).get("windows") or []
-        return {w.get("custom_name") or w.get("display_name") or "" for w in windows}
+        return ({w.get("custom_name") or w.get("display_name") or "" for w in windows},
+                {w["window_id"] for w in windows if w.get("window_id")})
 
     def pane_processes(self, session):
         windows = json.loads(self.command("list-windows", "-s", session, "--json")).get("windows") or []

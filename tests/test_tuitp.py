@@ -34,6 +34,7 @@ class FakeWindows:
         self.events, self.hosts = [], set()
         self.live = {}
         self.panes = {}  # Session name -> its pane names, in window order.
+        self.window_ids = {}  # Live UUIDs in each restored session.
         self.daemon_live = False
         self.watching = False  # Whether the tab watcher runs.
         self.codex_running = False  # Whether a Codex app-server daemon runs.
@@ -62,6 +63,9 @@ class FakeWindows:
 
     def pane_names(self, session):
         return set(self.panes.get(session, []))
+
+    def pane_addresses(self, session):
+        return self.pane_names(session), self.window_ids.get(session, set())
 
     def ensure_watcher(self):
         started, self.watching = not self.watching, True
@@ -130,7 +134,8 @@ class FakeWindows:
                 # Like TUIOS, address a pane by its index or its name.
                 session, window = args[args.index("-s") + 1], args[args.index("-w") + 1]
                 names = self.panes.get(session, [])
-                if window not in names and not (window.isdigit() and int(window) < len(names)):
+                if (window not in names and window not in self.window_ids.get(session, set())
+                        and not (window.isdigit() and int(window) < len(names))):
                     raise RuntimeError(f"no window {window!r} in session {session}")
                 if args[0] == "set-window":
                     names[int(window) if window.isdigit() else names.index(window)] = args[args.index("--name") + 1]
@@ -412,6 +417,46 @@ class ReconciliationTests(unittest.TestCase):
         self.assertFalse(self.events("queue-resume"))
         self.assertIn("RESUME Claude pdf of session one: claude --resume ...\n", out.getvalue())
         self.assertNotIn("resume-session", out.getvalue())
+
+    def test_resume_after_reboot_addresses_the_renamed_claude_and_codex_panes_once(self):
+        claude, codex = "11111111-2222-4333-8444-555555555555", "21111111-2222-4333-8444-555555555555"
+        cl_window, cx_window = "aaaaaaaa-2222-4333-8444-555555555555", "bbbbbbbb-2222-4333-8444-555555555555"
+        self.path.write_text(f"=== Projects\n+ {self.project}|one||pdf\n", encoding="utf-8")
+        self.runtime.live["one"] = {"name": "one", "saved": True}
+        self.runtime.panes["one"] = ["item 5 plans", "review-resume reviewer", "CMD"]
+        self.runtime.window_ids["one"] = {cl_window, cx_window}
+        saved = self.folder / "tuios" / "sessions" / "one.json"
+        write_json(saved, {"windows": [
+            {"id": cx_window, "custom_name": "item 5 plans", "program_status": [{"app": "codex"}]},
+            {"id": cl_window, "custom_name": "review-resume reviewer", "agent_session_harness": "claude-code",
+             "agent_session_id": claude}, {"custom_name": "CMD"}]})
+        with patch("tuitp_conversations.Claude.find", return_value=Mock(id=claude)) as find, \
+                patch("tuitp_conversations.Codex.newest", return_value=(Mock(id=codex), "by activity")):
+            code, out = self.main("resume", "--list", str(self.path))
+            self.assertEqual(code, 0, out)
+            find.assert_called_once_with(str(self.project.resolve()), claude)
+            self.assertNotIn("has no Claude", out)
+            self.assertTrue(self.startup(cl_window).endswith(f' claude project "" "{claude}"'))
+            self.assertTrue(self.startup(cx_window).endswith(f' codex project "" "{codex}"'))
+            self.assertEqual([e[-1] for e in self.events("send-keys")], [cl_window, cx_window, "CMD"])
+            self.assertFalse(self.events("queue-resume") + self.events("new-window"))
+            self.runtime.events.clear()
+            code, out = self.main("resume", "--list", str(self.path))
+            self.assertEqual(code, 0, out)
+            self.assertFalse(self.events("send-text"))
+
+    def test_resume_reports_a_missing_window_without_typing_into_a_different_shell(self):
+        layout = self.layout("=== Projects\n+ FOLDER|one")
+        self.runtime.live["one"] = {"name": "one", "saved": True}
+        self.runtime.panes["one"] = ["other shell", "Codex", "CMD"]
+        self.runtime.window_ids["one"] = {"aaaaaaaa-2222-4333-8444-555555555555"}
+        found = ([{"session": "one", "window": "Claude", "resume": "11111111-2222-4333-8444-555555555555",
+                   "target": "bbbbbbbb-2222-4333-8444-555555555555"}], [])
+        with patch("tuitp.conversation_plan", return_value=found), self.assertRaisesRegex(
+                RuntimeError, "Claude in one: no matching live pane"):
+            tuitp.apply_layout(layout, self.state, self.runtime.snapshot(), self.runtime,
+                               lambda state: None, conversations=True)
+        self.assertEqual([e[4] for e in self.events("send-text")], ["Codex", "CMD"])
 
     def test_resume_on_the_command_line(self):
         self.path.write_text(f"=== Projects\n+ {self.project}|one\n", encoding="utf-8")
@@ -1609,10 +1654,11 @@ class WindowsTests(unittest.TestCase):
 
     def test_pane_names_read_the_names_tuios_lists(self):
         runtime = Windows(Path(r"C:\bin"), Path(r"C:\state"))
-        listing = {"windows": [{"custom_name": "Claude pdf", "display_name": "Claude pdf"},
+        listing = {"windows": [{"custom_name": "Claude pdf", "display_name": "Claude pdf", "window_id": "id1"},
                                {"custom_name": "", "display_name": "CMD"}]}
         with patch("tuitp_windows.run", return_value=Mock(stdout=json.dumps(listing))) as native:
             self.assertEqual(runtime.pane_names("one"), {"Claude pdf", "CMD"})
+            self.assertEqual(runtime.pane_addresses("one"), ({"Claude pdf", "CMD"}, {"id1"}))
         self.assertEqual(native.call_args.args[0], [runtime.tuios, "list-windows", "-s", "one", "--json"])
 
     def test_claude_hooks_come_from_tuios_into_a_file_of_their_own(self):

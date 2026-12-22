@@ -138,11 +138,27 @@ def saved_session(name):
 
 
 def pane_window(windows, role, pane):
-    """Return the saved window of a pane: by its name, else the only one named for its role, as before an id change."""
+    """Match a saved pane even when its agent replaced the layout name with a conversation title."""
     named = [window for window in windows if window.get("custom_name") == pane]
-    if not named:
-        named = [window for window in windows
-                 if re.fullmatch(rf"{role}( .+)?", window.get("custom_name") or "")]
+    if named:
+        return named[0] if len(named) == 1 else None
+    # Codex normally has program status reports instead of a session hook.
+    # Never guess by window order: people can move panes and add shells.
+    def matches_agent(window):
+        prefix = (window.get("custom_name") or "").partition(" ")[0]
+        if prefix == "CMD" or (prefix in HARNESSES and prefix != role):
+            return False  # A shell can also have run an agent by hand.
+        harness = window.get("agent_session_harness")
+        if harness:
+            return harness == HARNESSES[role]
+        return role == "Codex" and any(isinstance(status, dict) and status.get("app") == "codex"
+                                       for status in window.get("program_status") or [])
+
+    agents = [window for window in windows if matches_agent(window)]
+    if len(agents) == 1:
+        return agents[0]
+    named = [window for window in windows
+             if re.fullmatch(rf"{role}( .+)?", window.get("custom_name") or "")]
     return named[0] if len(named) == 1 else None
 
 
@@ -479,7 +495,13 @@ def conversation_plan(layout, starting):
                              f"started in {session.folder} before its session was saved")
                 continue
             claimed.add(conversation.id)
-        deliveries.append({"session": session.name, "window": pane, "resume": conversation.id})
+        delivery = {"session": session.name, "window": pane, "resume": conversation.id}
+        # The daemon can rewrite the saved session on startup. Keep the
+        # original window UUID alongside the distinct conversation UUID.
+        target = window.get("id")
+        if isinstance(target, str) and CONVERSATION_ID.fullmatch(target):
+            delivery["target"] = target
+        deliveries.append(delivery)
         lines.append(f"RESUME {where}: {command(role, conversation.id)}, {conversation.describe()} ({how})")
     if not panes:
         lines.append("NOTE no agent pane starts: tuitp resume resumes the agents of the sessions it creates "

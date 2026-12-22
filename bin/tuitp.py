@@ -39,7 +39,7 @@ def missing_cmd(runtime, session, row):
             and "CMD" not in runtime.pane_names(session.name))
 
 
-def rename_panes(runtime, session, old_id):
+def rename_panes(runtime, session, old_id, starts=None):
     """Give the agent panes of a running session the names of its new id, without restarting them."""
     names = runtime.pane_names(session.name)
     for role in PANE_ROLES[session.kind]:
@@ -47,6 +47,8 @@ def rename_panes(runtime, session, old_id):
         if old == new or new in names:
             continue  # Already so named, by hand or by an interrupted run.
         if old not in names:
+            if (starts or {}).get(new, {}).get("target"):
+                continue  # Keep the conversation title. session_init checks the live window ID.
             print(f"tuitp: session {session.name} has no {old} pane to name {new}", flush=True)
             continue
         runtime.command("set-window", "-s", session.name, "-w", old, "--name", new)
@@ -76,12 +78,12 @@ class SenvGates:
         return wait, signal
 
 
-def start_pane(runtime, session, role, start=None, resume=None, gate=None):
+def start_pane(runtime, session, role, start=None, resume=None, gate=None, target=None):
     """Run tuitp.pane.bat in a pane; start is the command its agent starts with, resume the conversation it resumes.
 
     gate is the (wait, signal) pair of SenvGates.claim that orders its senv activation.
     """
-    window = pane_name(role, session.id)
+    window = target or pane_name(role, session.id)
     # subprocess passes this entire command as ONE native send-text argv.
     # The inner quotes belong to the receiving CMD, not the outer shell.
     command = f'call "{runtime.pane_helper()}" "{session.folder}" {role.lower()}'
@@ -107,34 +109,45 @@ def session_init(runtime, session, starts=None, restored=False, gates=None):
 
     gates, a SenvGates, makes each pane activate senv after the one started before it in its folder.
     """
-    names = runtime.pane_names(session.name) if restored else None
+    names, ids = runtime.pane_addresses(session.name) if restored else (None, set())
+    missed = []
     for role in PANE_ROLES[session.kind]:
         window = pane_name(role, session.id)
-        if names is not None and window not in names:
+        options = dict((starts or {}).get(window, {}))
+        # A saved window's id survives restore even if Claude replaced its
+        # name with a title. New sessions and older saves use layout names.
+        if options.get("target") not in ids:
+            options.pop("target", None)
+        if names is not None and window not in names and not options.get("target"):
+            if options.get("resume"):
+                missed.append(f"{window} in {session.name}: no matching live pane for {options['resume']}")
+                continue
             if role != "CMD":
                 print(f"tuitp: restored session {session.name} has no {window} pane: "
                       f"tuitp stop {session.name}, then tuitp, gives it one", flush=True)
                 continue
             new_pane(runtime, session, role)  # Saved before its kind had a CMD pane.
         gate = gates.claim(session.folder) if gates else None
-        start_pane(runtime, session, role, **(starts or {}).get(window, {}), gate=gate)
+        start_pane(runtime, session, role, **options, gate=gate)
+    return missed
 
 
 def parallel_sessions(runtime, sessions, action, completed):
     if not sessions:
-        return
-    failures = []
+        return []
+    failures, results = [], []
     with ThreadPoolExecutor(max_workers=min(4, len(sessions))) as pool:
         futures = {pool.submit(action, runtime, session): session for session in sessions}
         for future in as_completed(futures):
             session = futures[future]
             try:
-                future.result()
+                results.append(future.result())
                 completed(session)
             except Exception as error:
                 failures.append(f"{session.name}: {error}")
     if failures:
         raise RuntimeError("\n".join(failures))
+    return results
 
 
 def follow_tabs(runtime, wanted):
@@ -230,7 +243,8 @@ def apply_layout(layout, state, live, runtime, save, dry=False, check_codex=True
     starts, queued = {}, []
     for delivery in resume:
         if delivery.get("resume"):
-            starts.setdefault(delivery["session"], {})[delivery["window"]] = {"resume": delivery["resume"]}
+            starts.setdefault(delivery["session"], {})[delivery["window"]] = {
+                "resume": delivery["resume"], "target": delivery.get("target")}
         elif delivery.get("start"):
             starts.setdefault(delivery["session"], {})[delivery["window"]] = {"start": delivery["text"]}
         else:
@@ -288,7 +302,7 @@ def apply_layout(layout, state, live, runtime, save, dry=False, check_codex=True
         # A restored session comes back with the pane names it had: rename
         # them first, since its pane commands go to the names of its id.
         for session, old_id in plan["rename"]:
-            rename_panes(runtime, session, old_id)
+            rename_panes(runtime, session, old_id, starts.get(session.name))
             state["sessions"][session.name]["id"] = session.id
             save(state)
         # The daemon is ready, so every restored window holds a bare shell:
@@ -297,15 +311,19 @@ def apply_layout(layout, state, live, runtime, save, dry=False, check_codex=True
             state["sessions"][session.name]["status"] = "initializing"
         save(state)
 
+        def initialize(runtime, session):
+            return session_init(runtime, session, starts.get(session.name), session.name in restored, gates)
+
         def init_done(session):
             state["sessions"][session.name]["status"] = "ready"
             save(state)
 
         restored = {session.name for session in plan["restore"]}
         gates = SenvGates(runtime.gate_folder()) if plan["create"] or plan["restore"] else None
-        parallel_sessions(runtime, plan["create"] + plan["restore"],
-                          lambda runtime, session: session_init(runtime, session, starts.get(session.name),
-                                                                session.name in restored, gates), init_done)
+        results = parallel_sessions(runtime, plan["create"] + plan["restore"], initialize, init_done)
+        missed = [message for messages in results for message in messages]
+        if missed:
+            raise RuntimeError("Could not resume all conversations:\n" + "\n".join(missed))
         for session in extend:
             new_pane(runtime, session, "CMD")
             start_pane(runtime, session, "CMD")
