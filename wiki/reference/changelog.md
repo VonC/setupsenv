@@ -8,9 +8,17 @@ Changes since the December 16 build (`b547a68`).
 
 Px 0.13.2 keeps HTTPS tunnels open without occupying one thread per tunnel.
 For example, to upgrade while several terminals are open, run `up pxs`.
-After active transfers finish, run `pxkill`, then `px` and `ei`.
+After active transfers finish, run `pxkill && px && ensure_internet.bat`.
+A restart now stops if TCP port 3128 is still busy five seconds after shutdown begins.
 [Proxy upgrade instructions](../how-to/work-behind-a-corporate-proxy.md#upgrade-px-on-a-team-share)
 cover publication and existing settings.
+
+## HTTPS during onboarding
+
+`getstarted.bat` now uses Windows curl to verify certificates for both
+release lookups and downloads. If verification fails, the script returns
+code 5 before installation. Corporate HTTPS inspection requires the
+approved CA in the Windows trust store.
 
 ## Building profiles
 
