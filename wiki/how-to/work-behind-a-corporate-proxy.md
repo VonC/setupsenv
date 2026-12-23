@@ -57,10 +57,30 @@ ba
 Check that the intended ZIP is last in `dir /OD /B px-*` in each profile
 setup directory. Setup selects the most recently modified matching file.
 
-On a client, run `up pxs` for a targeted update. Setup preserves an existing
-`%HOME%\px.ini`. Once active transfers finish, run `pxkill`, then `px` and
-`ei`. The running proxy keeps its old code until restarted. The quick
-`upg` command only refreshes Git and the senv scripts.
+On a client, run `up pxs` for a targeted update. Check the upstream in
+`%HOME%\px.ini` after the profile's install hook runs. A running proxy keeps
+its old code and settings until it restarts. The quick `upg` command only
+refreshes Git and the senv scripts.
+
+After active transfers finish, run the following command in CMD.
+
+```cmd
+pxkill && px && ensure_internet.bat
+```
+
+`pxkill` waits up to five seconds for the launcher to exit and for TCP
+port 3128 to have no listeners. If the port stays busy, the restart stops.
+Use PowerShell to identify the owner before retrying.
+
+```powershell
+Get-NetTCPConnection -LocalPort 3128 -State Listen |
+    ForEach-Object { Get-Process -Id $_.OwningProcess } |
+    Select-Object Id, ProcessName, Path
+```
+
+The listener can be a Python child of Px. Check the executable path before
+stopping any process. `pxkill` never terminates a process based on port
+ownership alone.
 
 Px 0.13.2 relays established CONNECT tunnels asynchronously. Its defaults
 of one worker and 32 threads allow many terminals to share the proxy.

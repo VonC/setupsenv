@@ -751,5 +751,13 @@ local proxy can take more than 3 seconds to open a connection.
 
 ### `ei` (`ensure_internet.bat`)
 
-Calls `ti`; on failure and when `HTTPS_PROXY` is set, restarts the local
-`px` proxy and tests again. Fatal when still offline.
+Calls `ti`. On failure with `HTTPS_PROXY` set, it calls `pxkill`, then
+`px`, and tests again. It stops on the first failure during the restart.
+
+### `pxkill` and `px`
+
+`pxkill` stops the Px launchers and waits up to five seconds for TCP
+port 3128 to be free. `px` leaves a running launcher alone. Before a new
+launch it checks the port again, then waits up to five seconds for a listener.
+Both commands return a nonzero exit code if the check fails.
+See [how to restart Px](../how-to/work-behind-a-corporate-proxy.md#upgrade-px-on-a-team-share).
