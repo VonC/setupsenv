@@ -50,7 +50,7 @@ set "gs_fullname=%~2"
 if "%gs_fullname%"=="" ( set "gs_fullname=%USERNAME%" )
 set "gs_usermail=%~3"
 if "%gs_usermail%"=="" ( set "gs_usermail=%USERNAME%@%COMPUTERNAME%" )
-%_info% "Onboarding: profile '%gs_profile%', git identity '%gs_fullname% <%gs_usermail%>'"
+%_info% "Onboarding: profile '%gs_profile%', git identity '%gs_fullname% (%gs_usermail%)'"
 
 rem ---------------------------------------------------------------- 1. custom
 if not exist "%script_dir%\custom" (
@@ -64,7 +64,7 @@ if not exist "%script_dir%\custom\profile" (
     echo|set /p="%gs_profile%"> "%script_dir%\custom\profile"
     %_ok% "active profile '%gs_profile%' written to custom\profile"
 )
-for /f "delims=" %%x in (%script_dir%\custom\profile) do set "gs_profile=%%x"
+for /f "usebackq delims=" %%x in ("%script_dir%\custom\profile") do set "gs_profile=%%x"
 if not exist "%script_dir%\custom\install_%gs_profile%.list" (
     type NUL > "%script_dir%\custom\install_%gs_profile%.list"
     %_ok% "empty application list custom\install_%gs_profile%.list created: base tools only"
@@ -117,47 +117,47 @@ rem ------------------------------------------------------ 4. minimal tool set
 if exist "%setup_dl%\peazip_portable-*" (
     %_ok% "peazip archive already present"
 ) else (
-    call :get_tag "peazip/PeaZip" || exit /b 5
-    call :dl "https://github.com/peazip/PeaZip/releases/download/!gh_tag!/peazip_portable-!gh_ver!.WIN64.zip" "peazip_portable-!gh_ver!.WIN64.zip" || exit /b 5
+    call :get_tag "peazip/PeaZip" || goto :download_failed
+    call :dl "https://github.com/peazip/PeaZip/releases/download/!gh_tag!/peazip_portable-!gh_ver!.WIN64.zip" "peazip_portable-!gh_ver!.WIN64.zip" || goto :download_failed
 )
 
 if exist "%setup_dl%\PortableGit-*" (
     %_ok% "PortableGit archive already present"
 ) else (
-    call :get_tag "git-for-windows/git" || exit /b 5
+    call :get_tag "git-for-windows/git" || goto :download_failed
     rem tag v2.55.0.windows.1 -> asset 2.55.0, tag v2.55.0.windows.2 -> asset 2.55.0.2
     if "!gh_ver:~-10!"==".windows.1" (
         set "gitver=!gh_ver:~0,-10!"
     ) else (
         set "gitver=!gh_ver:.windows.=.!"
     )
-    call :dl "https://github.com/git-for-windows/git/releases/download/!gh_tag!/PortableGit-!gitver!-64-bit.7z.exe" "PortableGit-!gitver!-64-bit.7z.exe" || exit /b 5
+    call :dl "https://github.com/git-for-windows/git/releases/download/!gh_tag!/PortableGit-!gitver!-64-bit.7z.exe" "PortableGit-!gitver!-64-bit.7z.exe" || goto :download_failed
 )
 
 if exist "%setup_dl%\gum_*_Windows_x86_64.zip" (
     %_ok% "gum archive already present"
 ) else (
-    call :get_tag "charmbracelet/gum" || exit /b 5
-    call :dl "https://github.com/charmbracelet/gum/releases/download/!gh_tag!/gum_!gh_ver!_Windows_x86_64.zip" "gum_!gh_ver!_Windows_x86_64.zip" || exit /b 5
+    call :get_tag "charmbracelet/gum" || goto :download_failed
+    call :dl "https://github.com/charmbracelet/gum/releases/download/!gh_tag!/gum_!gh_ver!_Windows_x86_64.zip" "gum_!gh_ver!_Windows_x86_64.zip" || goto :download_failed
 )
 
 if exist "%setup_dl%\npp.*.portable.x64.zip" (
     %_ok% "Notepad++ archive already present"
 ) else (
-    call :get_tag "notepad-plus-plus/notepad-plus-plus" || exit /b 5
-    call :dl "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/!gh_tag!/npp.!gh_ver!.portable.x64.zip" "npp.!gh_ver!.portable.x64.zip" || exit /b 5
+    call :get_tag "notepad-plus-plus/notepad-plus-plus" || goto :download_failed
+    call :dl "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/!gh_tag!/npp.!gh_ver!.portable.x64.zip" "npp.!gh_ver!.portable.x64.zip" || goto :download_failed
 )
 
 if exist "%setup_dl%\SysinternalsSuite-*.zip" (
     %_ok% "Sysinternals archive already present"
 ) else (
-    call :dl "https://download.sysinternals.com/files/SysinternalsSuite.zip" "SysinternalsSuite-latest.zip" || exit /b 5
+    call :dl "https://download.sysinternals.com/files/SysinternalsSuite.zip" "SysinternalsSuite-latest.zip" || goto :download_failed
 )
 
 if exist "%setup_dl%\VSCodeUserSetup-x64-*" (
     %_ok% "VSCode setup already present"
 ) else (
-    call :dl "https://update.code.visualstudio.com/latest/win32-x64-user/stable" "VSCodeUserSetup-x64-stable.exe" || exit /b 5
+    call :dl "https://update.code.visualstudio.com/latest/win32-x64-user/stable" "VSCodeUserSetup-x64-stable.exe" || goto :download_failed
 )
 
 rem ------------------------------------------------------------------ 5. setup
@@ -204,34 +204,47 @@ endlocal
 goto:eof
 
 rem ---------------------------------------------------------------------------
+rem Exit outside the tool selection blocks so cmd returns 5 even when
+rem a failed lookup skips the following download command.
+:download_failed
+exit /b 5
+
 rem :get_tag org/repo  -- resolves the latest GitHub release: gh_tag, gh_ver
 :get_tag
 set "gt_repo=%~1"
 set "gh_tag="
 set "gh_ver="
-set "cmd=curl -IkLs -o NUL -w %%{url_effective} https://github.com/%gt_repo%/releases/latest"
-for /f "tokens=* delims=" %%a in ('%cmd%') do ( set "gu=%%a" )
-for /f "tokens=7 delims=/" %%a in ("%gu%") do ( set "gh_tag=%%a" )
+rem curl writes url_effective even on TLS failure. Check its exit status
+rem directly before parsing the redirect. -q skips user curlrc overrides.
+set "tag_file=%setup_dl%\.release-%RANDOM%-%RANDOM%.tmp"
+"%syscurl%" -q -fsSIL --proto "=https" --proto-redir "=https" -o NUL -w "%%{url_effective}" "https://github.com/%gt_repo%/releases/latest" >"%tag_file%" || (
+    del "%tag_file%" 2>NUL
+    %_error% "unable to resolve the latest release of '%gt_repo%'"
+    exit /b 1
+)
+for /f "usebackq tokens=6,7 delims=/" %%a in ("%tag_file%") do if "%%a"=="tag" set "gh_tag=%%b"
+del "%tag_file%" 2>NUL
 if "%gh_tag%"=="" (
     %_error% "unable to resolve the latest release of '%gt_repo%'"
     exit /b 1
 )
 if "%gh_tag:~0,1%"=="v" ( set "gh_ver=%gh_tag:~1%" ) else ( set "gh_ver=%gh_tag%" )
 %_info% "latest %gt_repo%: '%gh_tag%'"
-goto:eof
+exit /b 0
 
 rem :dl url filename  -- downloads url into setups\filename
 :dl
 set "dl_url=%~1"
 set "dl_fname=%~2"
 %_task% "Must download '%dl_fname%'"
-"%syscurl%" -fkL --retry 3 -o "%setup_dl%\%dl_fname%.part" "%dl_url%"
-if errorlevel 1 (
-    del "%setup_dl%\%dl_fname%.part" 2>NUL
+rem Keep partial files outside the archive patterns used on the next run.
+set "dl_part=%setup_dl%\.%dl_fname%.part"
+"%syscurl%" -q -fL --proto "=https" --proto-redir "=https" --retry 3 -o "%dl_part%" "%dl_url%" || (
+    del "%dl_part%" 2>NUL
     %_error% "download failed: '%dl_url%'"
-    %_error% "download the file manually into '%setup_dl%', then rerun getstarted.bat"
+    %_error% "Check network access and Windows CA trust, then rerun getstarted.bat"
     exit /b 1
 )
-move /y "%setup_dl%\%dl_fname%.part" "%setup_dl%\%dl_fname%" >NUL
+move /y "%dl_part%" "%setup_dl%\%dl_fname%" >NUL || exit /b 1
 %_ok% "'%dl_fname%' downloaded"
-goto:eof
+exit /b 0

@@ -118,6 +118,13 @@ can set `PRGS`, `HOME`, `PROG` (or `HTTPS_PROXY` for the downloads)
 beforehand to force locations. The guided, step-by-step version of the same
 install is the [first tutorial](wiki/tutorials/01-your-first-senv.md).
 
+For release lookups and installer downloads, `getstarted.bat` uses
+`%SystemRoot%\System32\curl.exe` with certificate verification enabled.
+It ignores user curl configuration files and follows HTTPS redirects only.
+If a corporate proxy inspects HTTPS, ask IT to configure its approved CA
+in the Windows trust store. A certificate error stops onboarding before
+`setup.bat` runs. Correct the trust configuration and rerun `getstarted.bat`.
+
 ### ✨ After the first run
 
 - ⚡ **Customize your session**: type `senve` to edit your personal
