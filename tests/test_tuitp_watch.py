@@ -57,22 +57,22 @@ class FollowerTests(unittest.TestCase):
         self.assertEqual(self.follower.home, {"client-1": "dev|bill", "client-2": "dev|tools", "client-3": "work|notes"})
         self.assertEqual(self.follower.siblings("dev|bill"), ["tools"])
 
-    def test_switch_to_another_tabs_session_selects_that_tab_then_sends_the_client_back(self):
+    def test_switch_restores_the_source_before_selecting_the_other_tab(self):
         self.assertEqual(self.switch("client-1", "billing", "api"),
-                         [("select", "tools", ["bill"]), ("switch", "client-1", "billing")])
+                         [("switch", "client-1", "billing"), ("select", "tools", ["bill"])])
         # Its own switch back, inside its tab, asks for nothing more.
         self.assertEqual(self.switch("client-1", "api", "billing"), [])
 
     def test_the_other_tab_first_shows_the_session_when_it_shows_another_of_its_group(self):
         self.assertEqual(self.switch("client-2", "api", "web"), [])  # Inside its tab: left alone.
         self.assertEqual(self.switch("client-1", "billing", "api"),
-                         [("select", "tools", ["bill"]), ("switch", "client-2", "api"),
-                          ("switch", "client-1", "billing")])
+                         [("switch", "client-1", "billing"), ("select", "tools", ["bill"]),
+                          ("switch", "client-2", "api")])
         self.assertEqual(self.switch("client-2", "web", "api"), [])
 
     def test_a_tab_of_another_window_is_told_apart_by_its_own_siblings(self):
         self.assertEqual(self.switch("client-1", "billing", "notes"),
-                         [("select", "notes", []), ("switch", "client-1", "billing")])
+                         [("switch", "client-1", "billing"), ("select", "notes", [])])
 
     def test_sessions_outside_tuitp_tabs_and_first_attaches_are_left_alone(self):
         self.assertEqual(self.switch("client-1", "billing", "scratch"), [])
@@ -81,21 +81,22 @@ class FollowerTests(unittest.TestCase):
         self.assertEqual(self.follower.event(attach("client-1", "renamed")), [])  # A rename has no detach.
         self.assertEqual(self.follower.event({"type": "agent-state", "client_id": "client-1"}), [])
 
-    def test_a_tab_without_a_client_leaves_the_session_where_it_was_opened(self):
+    def test_a_tab_without_a_client_restores_the_source_binding(self):
         self.follower.event(detach("client-3", "notes"))  # Its tab closed.
         actions = self.switch("client-1", "billing", "notes")
-        self.assertEqual([a[0] for a in actions], ["note"])
-        self.assertIn("no client shows tab notes", actions[0][1])
+        self.assertEqual([a[0] for a in actions], ["switch", "note"])
+        self.assertEqual(actions[0], ("switch", "client-1", "billing"))
+        self.assertIn("no client shows tab notes", actions[1][1])
         # Away from its tab, the client goes back to its tab's first session.
         self.assertEqual(self.switch("client-1", "notes", "web"),
-                         [("select", "tools", ["bill"]), ("switch", "client-2", "web"),
-                          ("switch", "client-1", "billing")])
+                         [("switch", "client-1", "billing"), ("select", "tools", ["bill"]),
+                          ("switch", "client-2", "web")])
 
     def test_the_newest_client_of_a_tab_shows_the_session(self):
         self.follower.event(attach("client-6", "api"))  # tuitp opened the tab again.
         self.assertEqual(self.switch("client-1", "billing", "web"),
-                         [("select", "tools", ["bill"]), ("switch", "client-6", "web"),
-                          ("switch", "client-1", "billing")])
+                         [("switch", "client-1", "billing"), ("select", "tools", ["bill"]),
+                          ("switch", "client-6", "web")])
 
     def test_resync_keeps_the_known_tabs_of_clients_and_drops_the_gone_ones(self):
         self.switch("client-1", "billing", "scratch")  # Away from its tab while events were lost.
@@ -133,15 +134,36 @@ class WatchTests(unittest.TestCase):
             for event in events:
                 self.watch.line(json.dumps(event))
 
-    def test_a_rail_jump_selects_the_tab_first_then_switches_the_client_back(self):
+    def test_a_rail_jump_restores_the_client_before_selecting_the_tab(self):
         self.feed({"type": "subscribed", "boot_id": "b1"}, detach("client-1", "billing"), attach("client-1", "api"))
-        self.assertEqual(self.calls, [("list-clients", "--json"), ("select", "tools"),
-                                      ("switch-session", "--client", "client-1", "billing")])
+        self.assertEqual(self.calls, [("list-clients", "--json"),
+                                      ("switch-session", "--client", "client-1", "billing"), ("select", "tools")])
 
-    def test_a_failed_tab_selection_switches_no_client(self):
+    def test_a_failed_tab_selection_still_restores_the_source_client(self):
         self.selector.select.side_effect = RuntimeError("the tab selector did not answer")
         self.feed({"type": "subscribed", "boot_id": "b1"}, detach("client-1", "billing"), attach("client-1", "api"))
-        self.assertEqual(self.calls, [("list-clients", "--json")])
+        self.assertEqual(self.calls, [("list-clients", "--json"),
+                                      ("switch-session", "--client", "client-1", "billing")])
+
+    def test_a_missing_terminal_title_cannot_duplicate_an_effort_in_the_source_tab(self):
+        self.selector.select.side_effect = lambda title, siblings: {"ok": False, "error": "no tab is titled tools"}
+        self.feed({"type": "subscribed", "boot_id": "b1"}, detach("client-1", "billing"), attach("client-1", "api"))
+        self.assertEqual(self.calls, [("list-clients", "--json"),
+                                      ("switch-session", "--client", "client-1", "billing")])
+
+    def test_a_failed_destination_switch_happens_after_the_source_was_restored(self):
+        original = self.watch.command
+        def fail_destination(argv, check=True):
+            result = original(argv, check=check)
+            if argv[1:4] == ["switch-session", "--client", "client-2"]:
+                result.returncode, result.stderr = 1, "destination is unavailable"
+            return result
+        self.watch.command = fail_destination
+        self.feed({"type": "subscribed", "boot_id": "b1"}, detach("client-2", "api"), attach("client-2", "web"),
+                  detach("client-1", "billing"), attach("client-1", "api"))
+        self.assertEqual(self.calls, [("list-clients", "--json"),
+                                      ("switch-session", "--client", "client-1", "billing"),
+                                      ("select", "tools"), ("switch-session", "--client", "client-2", "api")])
 
     def test_client_tabs_survive_a_watcher_restart_of_the_same_daemon_start_only(self):
         self.feed({"type": "subscribed", "boot_id": "b1"}, attach("client-3", "web"))
@@ -212,9 +234,10 @@ class WatcherProcessTests(unittest.TestCase):
         self.process = {"pid": 4242, "created": 7}
 
     def ensure(self, alive):
-        with patch("tuitp_windows.subprocess.Popen", return_value=Mock(pid=4242)) as popen, \
+        with patch("tuitp_windows.subprocess.Popen", return_value=Mock(pid=4242, poll=Mock(return_value=None))) as popen, \
                 patch("tuitp_windows.identity", return_value=self.process), \
-                patch("tuitp_windows.alive", return_value=alive), \
+                patch("tuitp_windows.still_ours", return_value=alive), \
+                patch("tuitp_windows.WATCHER_STARTUP", 0), \
                 patch("tuitp_windows.terminate_exact") as terminate, \
                 patch.dict(os.environ, {"TUIOS_SESSION": "bill", "TUIOS_ENV": "1"}):
             started = self.runtime.ensure_watcher()
@@ -238,9 +261,9 @@ class WatcherProcessTests(unittest.TestCase):
         terminate.assert_called_once_with(self.process)
 
     def test_a_job_that_refuses_breakaway_still_gets_its_watcher(self):
-        with patch("tuitp_windows.subprocess.Popen", side_effect=[PermissionError(5, "denied"), Mock(pid=4242)]) as popen, \
+        with patch("tuitp_windows.subprocess.Popen", side_effect=[PermissionError(5, "denied"), Mock(pid=4242, poll=Mock(return_value=None))]) as popen, \
                 patch("tuitp_windows.identity", return_value=self.process), \
-                patch("tuitp_windows.alive", return_value=False):
+                patch("tuitp_windows.still_ours", return_value=False), patch("tuitp_windows.WATCHER_STARTUP", 0):
             self.assertTrue(self.runtime.ensure_watcher())
         flags = [call.kwargs["creationflags"] & tuitp_windows.subprocess.CREATE_BREAKAWAY_FROM_JOB
                  for call in popen.call_args_list]
@@ -248,10 +271,10 @@ class WatcherProcessTests(unittest.TestCase):
 
     def test_stop_watcher_ends_only_a_running_watcher(self):
         write_json(self.root / "watch.json", {"process": self.process, "digest": "x"})
-        with patch("tuitp_windows.alive", return_value=True), patch("tuitp_windows.terminate_exact") as terminate:
+        with patch("tuitp_windows.still_ours", return_value=True), patch("tuitp_windows.terminate_exact") as terminate:
             self.assertTrue(self.runtime.stop_watcher())
         terminate.assert_called_once_with(self.process)
-        with patch("tuitp_windows.alive", return_value=False), patch("tuitp_windows.terminate_exact") as terminate:
+        with patch("tuitp_windows.still_ours", return_value=False), patch("tuitp_windows.terminate_exact") as terminate:
             self.assertFalse(self.runtime.stop_watcher())
         terminate.assert_not_called()
 

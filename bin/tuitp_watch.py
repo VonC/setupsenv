@@ -2,8 +2,8 @@
 
 A click on an agent of another session in the TUIOS rail switches the client
 of the current tab to that session. tuitp starts this watcher to follow such
-switches: it selects the Windows Terminal tab that groups the session, shows
-the session there, then switches the first client back to its own session.
+switches: it restores the first client's own session, then selects the
+Windows Terminal tab that groups the requested session and shows it there.
 """
 from __future__ import annotations
 
@@ -79,17 +79,19 @@ class Follower:
             home = None  # Its tab was removed from the list since.
         if old is None or home is None or target is None or target == home:
             return []  # A first attach, a rename, or a switch inside one tab.
+        back = old if self.tabs.get(old) == home else self.specs[home]["sessions"][0]
+        # Restore the source before UI Automation: a missing title or a
+        # failed selection must never leave another effort in this tab.
+        actions = [("switch", client, back)]
         viewers = sorted(c for c, slot in self.home.items() if slot == target and c in self.shows)
         if not viewers:
-            return [("note", f"no client shows tab {self.specs[target]['title']}: "
-                             f"session {session} stays where it was picked")]
+            return actions + [("note", f"no client shows tab {self.specs[target]['title']}: "
+                                       f"the source tab keeps session {back}")]
         viewer = viewers[-1]  # Client ids grow with time: the newest one.
         spec = self.specs[target]
-        actions = [("select", spec["title"], self.siblings(target))]
+        actions.append(("select", spec["title"], self.siblings(target)))
         if self.shows[viewer] != session:
             actions.append(("switch", viewer, session))
-        back = old if self.tabs.get(old) == home else self.specs[home]["sessions"][0]
-        actions.append(("switch", client, back))
         return actions
 
 
@@ -147,7 +149,7 @@ def log(message):
 
 
 class Watch:
-    """Apply the follower's actions: select the tab, then switch the clients through tuios."""
+    """Restore the source binding before selecting a destination tab through UI Automation."""
 
     def __init__(self, tuios, root: Path, selector, command=run):
         self.tuios, self.root, self.selector, self.command = tuios, root, selector, command
