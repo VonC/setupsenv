@@ -151,6 +151,11 @@ if not exist "%HOME%\bin\tuitp.list" if exist "%script_dir%\bin\tuitp.list" (
     copy "%script_dir%\bin\tuitp.list" "%HOME%\bin\tuitp.list" 1>NUL:
     if errorlevel 1 exit /b 231
 )
+rem An explicit custom layout takes precedence over the installed local list.
+if exist "%script_dir%\custom\tuitp.list" (
+    copy /Y "%script_dir%\custom\tuitp.list" "%HOME%\bin\tuitp.list" 1>NUL:
+    if errorlevel 1 exit /b 231
+)
 %_ok% "script_dir\bin '%script_dir%\bin\' COPIED to HOME\bin '%HOME%\bin'"
 %_task% "Must copy script_dir\custom\ custom-files '%script_dir%\custom\' to HOME\bin '%HOME%\bin'"
 copy "%script_dir%\custom\*.custom.*" "%HOME%\bin" 1>NUL:
