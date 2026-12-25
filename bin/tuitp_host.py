@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import ctypes
 from pathlib import Path
 import subprocess
 import signal
@@ -11,9 +12,20 @@ import time
 from tuitp_windows import identity, read_json, run, write_json
 
 
+def set_title(title):
+    """Refresh the fixed tab name after Terminal reloads or child title changes."""
+    if not title or os.name != "nt":
+        return
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.SetConsoleTitleW.argtypes = [ctypes.c_wchar_p]
+    api.SetConsoleTitleW.restype = ctypes.c_int
+    api.SetConsoleTitleW(title)
+
+
 def host(manifest: Path):
     config = read_json(manifest)
     tab = config["tab"]
+    set_title(tab["title"])
     live_file = manifest.with_suffix(".live")
     ready_file = manifest.with_suffix(".ready")
     stop_file = manifest.with_suffix(".stop")
@@ -25,6 +37,7 @@ def host(manifest: Path):
         print(f"tuitp: {tab['title'] or tab['folder']} - waiting for session layouts", flush=True)
         deadline = time.monotonic() + 600
         while not ready_file.exists():
+            set_title(tab["title"])
             if stop_file.exists():
                 return 0
             if abort_file.exists():
@@ -46,6 +59,7 @@ def host(manifest: Path):
         write_json(live_file, {"process": process, "status": "attached", "child": identity(child.pid),
                                "attached": time.time()})
         while child.poll() is None:
+            set_title(tab["title"])
             if stop_file.exists():
                 if tab["kind"] == "cmd":
                     taskkill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"

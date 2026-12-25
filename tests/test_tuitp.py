@@ -957,6 +957,12 @@ class ReconciliationTests(unittest.TestCase):
         env = {"PATH": "a", "SWITCHPY_CHOICE": "No venv", "KEEP": "1"}
         self.assertEqual(daemon_environment(env), {"PATH": "a", "KEEP": "1"})
 
+    def test_daemon_environment_selects_cmd_without_changing_the_caller(self):
+        env = {"PATH": "a", "SHELL": "powershell.exe"}
+        cmd = Path(r"C:\Windows\System32\cmd.exe")
+        self.assertEqual(daemon_environment(env, cmd), {"PATH": "a", "SHELL": str(cmd)})
+        self.assertEqual(env["SHELL"], "powershell.exe")
+
     def test_daemon_environment_drops_the_launcher_console_id(self):
         # Panes sharing the launcher's SENV_UID share switchver's temp files.
         env = {"PATH": "a", "SENV_UID": "10764", "KEEP": "1"}
@@ -1201,12 +1207,13 @@ class WindowsTests(unittest.TestCase):
                 runtime.daemon_live = True
                 return {}
 
-            with patch.dict(os.environ, {"VIRTUAL_ENV": r"C:\work\.venv"}), \
+            with patch.dict(os.environ, {"VIRTUAL_ENV": r"C:\work\.venv", "SHELL": "powershell.exe"}), \
                     patch("tuitp_windows.subprocess.Popen") as popen, patch("tuitp_windows.time.sleep"), \
                     patch.object(runtime, "snapshot", side_effect=ready):
                 runtime.ensure_daemon()
             self.assertEqual(popen.call_args.args[0][1:], ["daemon"])
             self.assertNotIn("VIRTUAL_ENV", popen.call_args.kwargs["env"])
+            self.assertEqual(popen.call_args.kwargs["env"]["SHELL"], str(runtime.cmd))
 
     def test_setup_copy_block_keeps_legacy_without_python_and_preserves_local_list(self):
         with tempfile.TemporaryDirectory(prefix="tuitp-setup-") as temp:
@@ -1214,6 +1221,10 @@ class WindowsTests(unittest.TestCase):
             source, target = base / "source" / "bin", base / "target" / "bin"
             source.mkdir(parents=True)
             target.mkdir(parents=True)
+            installs = source.parent / "installs"
+            installs.mkdir()
+            shutil.copy2(ROOT / "installs" / "install_startup.bat", installs / "install_startup.bat")
+            shutil.copy2(ROOT / "bin" / "startup.bat", source / "startup.bat")
             for name in FILES:
                 shutil.copy2(ROOT / "bin" / name, source / name)
             (source / "tuitp.list").write_text("# source must not replace the local list\n")
@@ -1257,11 +1268,11 @@ class WindowsTests(unittest.TestCase):
             # Git's post-install refresh follows setup and must preserve the
             # installed list and migration data through its second bin copy.
             post = (ROOT / "installs" / "gits.post.bat").read_text()
-            block = post[post.index("rem Preserve machine-local tuitp declarations"):]
+            block = post[post.index("rem Preserve machine-local tuitp"):]
             block = block[:block.index('%_info% "   [Copy senv.doskey')]
             block = block.replace("%HOMEBIN%", "%TUITP_TEST_TARGET_BIN%")
             batch.write_text("@echo off\n" + block)
-            env.update(TUITP_TEST_TARGET_BIN=str(target), bin_dir=str(source))
+            env.update(TUITP_TEST_TARGET_BIN=str(target), bin_dir=str(source), installs_dir=str(installs))
             (target / "ordinary.bat").write_text("@echo outdated\n")
             result = subprocess.run(f'cmd.exe /d /c call "{batch}"', env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1272,6 +1283,23 @@ class WindowsTests(unittest.TestCase):
             result = subprocess.run(f'cmd.exe /d /c call "{batch}"', env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((target / "tuitp.list").read_text(), (source / "tuitp.list").read_text())
+
+            # An explicit custom layout replaces an existing local list, and
+            # Git's later refresh must retain it rather than the bin seed.
+            custom = source.parent / "custom"
+            custom.mkdir()
+            custom_list = custom / "tuitp.list"
+            custom_list.write_bytes(b"# selected custom layout\r\n")
+            setup_block = setup[setup.index("rem Keep the old hard-coded tuitp launcher aside"):]
+            setup_block = setup_block[:setup_block.index('%_ok% "script_dir')]
+            batch.write_text("@echo off\n" + setup_block.replace("%HOME%", "%TUITP_TEST_TARGET%"))
+            result = subprocess.run(f'cmd.exe /d /c call "{batch}"', env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((target / "tuitp.list").read_bytes(), custom_list.read_bytes())
+            batch.write_text("@echo off\n" + block)
+            result = subprocess.run(f'cmd.exe /d /c call "{batch}"', env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((target / "tuitp.list").read_bytes(), custom_list.read_bytes())
 
     def test_pane_cmd_quoting_activation_path_and_error_propagation(self):
         with tempfile.TemporaryDirectory(prefix="tuitp-cmd-") as temp:
@@ -1584,15 +1612,29 @@ class WindowsTests(unittest.TestCase):
             child = Mock(pid=123)
             child.poll.return_value = None
             child.terminate.side_effect = lambda: setattr(child.poll, "return_value", 0)
+            shown = {"title": None}
             def start(argv):
                 self.assertEqual(argv, ["tuios.exe", "attach", "one"])
+                self.assertEqual(shown["title"], "A")
+                # Terminal settings reloads and child startup can replace
+                # the visible title even though the configured name is A.
+                shown["title"] = "Default"
                 manifest.with_suffix(".stop").touch()
                 return child
             with patch("tuitp_host.identity", return_value={"pid": 1, "created": 2}), \
-                    patch("tuitp_host.subprocess.Popen", side_effect=start), patch("tuitp_host.run") as native:
+                    patch("tuitp_host.subprocess.Popen", side_effect=start), patch("tuitp_host.run") as native, \
+                    patch("tuitp_host.set_title", side_effect=lambda title: shown.update(title=title)):
                 self.assertEqual(tuitp_host.host(manifest), 0)
+            self.assertEqual(shown["title"], "A")
             child.terminate.assert_called_once()
             native.assert_not_called()
+
+    def test_tab_host_sets_console_title_only_when_a_fixed_name_exists(self):
+        with patch("tuitp_host.ctypes.WinDLL") as library:
+            tuitp_host.set_title("")
+            library.assert_not_called()
+            tuitp_host.set_title("pdfsplitter qal")
+            library.return_value.SetConsoleTitleW.assert_called_once_with("pdfsplitter qal")
 
     def test_gate_folder_drops_the_files_of_runs_older_than_a_day(self):
         with tempfile.TemporaryDirectory(prefix="tuitp-gates-") as temp:

@@ -298,7 +298,7 @@ def run(argv, timeout=60, check=True, env=None):
     return result
 
 
-def daemon_environment(environ):
+def daemon_environment(environ, shell=None):
     """Return the TUIOS daemon's environment, without the launcher's virtual env.
 
     Every pane shell, restored ones included, inherits the daemon's
@@ -310,6 +310,11 @@ def daemon_environment(environ):
     console, and panes sharing it share the temp files of switchver.
     """
     env = dict(environ)
+    if shell is not None:
+        # TUIOS otherwise prefers PowerShell on Windows. The first pane of
+        # each new session and every restored shell must accept the same
+        # CMD startup commands as the panes new_pane creates explicitly.
+        env["SHELL"] = str(shell)
     env.pop("SWITCHPY_CHOICE", None)
     env.pop("SENV_UID", None)
     venv = env.pop("VIRTUAL_ENV", None)
@@ -598,7 +603,7 @@ class Windows:
         with timed("daemon ready, including its 'ls' polls"):
             with (self.root / "daemon.log").open("ab") as log:
                 subprocess.Popen([str(self.tuios), "daemon"], stdin=subprocess.DEVNULL,
-                                 stdout=log, stderr=log, env=daemon_environment(os.environ),
+                                 stdout=log, stderr=log, env=daemon_environment(os.environ, self.cmd),
                                  creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
